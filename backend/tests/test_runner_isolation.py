@@ -19,6 +19,18 @@ import pytest
 RUNNER_SRC = Path(__file__).resolve().parents[1] / "runner"
 
 
+def _mount_points_to_protect() -> list[str]:
+    """Mount points that hold the paths the probes try to write (root plus any separate mounts)."""
+    targets = []
+    for path in ("/", "/etc", "/root", "/opt", "/usr", "/var", "/home"):
+        p = Path(path)
+        while not os.path.ismount(p):
+            p = p.parent
+        if str(p) not in targets:
+            targets.append(str(p))
+    return targets
+
+
 @pytest.fixture(scope="module")
 def runner(tmp_path_factory: pytest.TempPathFactory):
     if os.geteuid() != 0 or not shutil.which("unshare"):
@@ -35,10 +47,15 @@ def runner(tmp_path_factory: pytest.TempPathFactory):
     runner_py = code / "runner.py"
     env = dict(os.environ, RUNNER_EXCHANGE=str(exchange), RUNNER_SANDBOX=str(sandbox), RUNNER_WORKER_UID="0",
                RUNNER_WORKER_GID="0", RUNNER_PYTHON=sys.executable)
-    # New network namespace (only loopback) and mount namespace with a fresh /sys and an empty /run,
-    # which hides the host Docker socket - the same view the container gets.
+    # Reproduce the container's view: a new network namespace (loopback only) and a private mount
+    # namespace with a fresh /sys, an empty /run (no host Docker socket) and a read-only root
+    # filesystem (compose: read_only: true). Only the test's own directory stays writable, like the
+    # container's /exchange volume and /sandbox tmpfs. Host directory permissions differ between
+    # machines (GitHub runners have world-writable paths), so the test must not depend on them.
+    ro = " && ".join(f"mount -o remount,bind,ro {d}" for d in _mount_points_to_protect())
     cmd = ["unshare", "-n", "-m", "--propagation", "private", "sh", "-c",
-           f"mount -t sysfs sysfs /sys && mount -t tmpfs -o size=1m tmpfs /run && exec {sys.executable} -I {runner_py}"]
+           f"mount -t sysfs sysfs /sys && mount -t tmpfs -o size=1m tmpfs /run && "
+           f"mount --bind {base} {base} && {ro} && exec {sys.executable} -I {runner_py}"]
     proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     deadline = time.time() + 20
     while not (exchange / "runner-heartbeat.json").exists():
