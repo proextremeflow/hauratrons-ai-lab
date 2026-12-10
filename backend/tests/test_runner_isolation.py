@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-RUNNER = Path(__file__).resolve().parents[1] / "runner" / "runner.py"
+RUNNER_SRC = Path(__file__).resolve().parents[1] / "runner"
 
 
 @pytest.fixture(scope="module")
@@ -25,13 +25,20 @@ def runner(tmp_path_factory: pytest.TempPathFactory):
         pytest.skip("needs root and unshare")
     base = Path(tempfile.mkdtemp(prefix="hal-runner-"))
     base.chmod(0o711)  # the sandbox user must be able to traverse to its workspace
-    exchange, sandbox = base / "exchange", base / "sandbox"
+    exchange, sandbox, code = base / "exchange", base / "sandbox", base / "code"
+    # Like /opt/runner in the image: the sandbox uid must be able to read sandbox_exec.py, and a
+    # checkout under a private home directory (mode 0750 on CI runners) is not traversable for it.
+    code.mkdir(mode=0o755)
+    for name in ("runner.py", "sandbox_exec.py"):
+        shutil.copyfile(RUNNER_SRC / name, code / name)
+        (code / name).chmod(0o644)
+    runner_py = code / "runner.py"
     env = dict(os.environ, RUNNER_EXCHANGE=str(exchange), RUNNER_SANDBOX=str(sandbox), RUNNER_WORKER_UID="0",
                RUNNER_WORKER_GID="0", RUNNER_PYTHON=sys.executable)
     # New network namespace (only loopback) and mount namespace with a fresh /sys and an empty /run,
     # which hides the host Docker socket - the same view the container gets.
     cmd = ["unshare", "-n", "-m", "--propagation", "private", "sh", "-c",
-           f"mount -t sysfs sysfs /sys && mount -t tmpfs -o size=1m tmpfs /run && exec {sys.executable} -I {RUNNER}"]
+           f"mount -t sysfs sysfs /sys && mount -t tmpfs -o size=1m tmpfs /run && exec {sys.executable} -I {runner_py}"]
     proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     deadline = time.time() + 20
     while not (exchange / "runner-heartbeat.json").exists():
