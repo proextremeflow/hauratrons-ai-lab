@@ -1,0 +1,35 @@
+# Secrets and host-specific files: never commit
+deploy/.env
+deploy/secrets/
+deploy/preflight-report.txt
+*.key
+*.pem
+*.p12
+*.jks
+*.keystore
+.env
+.env.*
+!.env.example
+!deploy/.env.example
+
+# Runtime data
+/data/
+*.sqlite3
+*.sqlite3-*
+backups/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
