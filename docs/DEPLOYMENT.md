@@ -94,7 +94,7 @@ section 5).
    (a password manager or an encrypted USB drive). Without it, a restored
    database cannot decrypt the stored API keys or TOTP seeds.
 4. Starts `api`, `worker` and `runner` and waits for the API health check.
-5. Runs `hal-cli runner-selftest`. This executes real test runs in the runner
+5. Runs `hal-cli runner-selftest` in the worker container. This executes real test runs in the runner
    and fails if the sandbox has network access, a Docker socket, or cannot
    drop privileges.
 6. With `--caddy-host`, it then:

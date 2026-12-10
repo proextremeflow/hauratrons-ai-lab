@@ -73,7 +73,7 @@ curl -fsS "http://127.0.0.1:${HAL_HOST_PORT}/api/health" -H "Host: ${HAL_DOMAIN}
 
 say "Runner isolation self-test (real executions in the runner container)"
 sleep 5
-"${COMPOSE[@]}" exec -T api hal-cli runner-selftest || die "the runner self-test failed; jobs will not execute code until it passes"
+"${COMPOSE[@]}" exec -T worker hal-cli runner-selftest || die "the runner self-test failed; jobs will not execute code until it passes"
 
 if (( CADDY_HOST )); then
   say "Adding the site to the host Caddy"

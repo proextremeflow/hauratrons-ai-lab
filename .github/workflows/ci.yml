@@ -122,7 +122,7 @@ jobs:
         working-directory: deploy
         run: |
           sleep 5
-          docker compose --env-file .env -f compose.yaml exec -T api hal-cli runner-selftest
+          docker compose --env-file .env -f compose.yaml exec -T worker hal-cli runner-selftest
           docker inspect hauratrons-ai-lab-runner-1 --format '{{.HostConfig.NetworkMode}} {{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}}' | tee /dev/stderr | grep -q '^none true \[ALL\]'
           if docker inspect hauratrons-ai-lab-runner-1 --format '{{range .Mounts}}{{.Source}} {{end}}' | grep -q docker.sock; then
             echo "Docker socket mounted into the runner"; exit 1

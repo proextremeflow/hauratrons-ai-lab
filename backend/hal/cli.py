@@ -18,12 +18,14 @@ from __future__ import annotations
 import argparse
 import getpass
 import json
+import os
 import secrets
 import string
 import sys
 
 from sqlalchemy import select
 
+from .config import get_settings
 from .db import init_db, session_scope, utcnow
 from .models import AuthSession, Provider, User
 from .security import crypto, passwords
@@ -123,6 +125,10 @@ def runner_selftest() -> int:
         ("selftest-network", sample, "passed"),  # passes only when the network is blocked
         ("python-build", sample, "passed"),
     ]
+    if not os.access(get_settings().exchange_dir / "inbox", os.W_OK):
+        print("The exchange volume is read-only here. Run this in the worker container: "
+              "docker compose exec worker hal-cli runner-selftest")
+        return 2
     all_ok = True
     for profile, files, expected in probes:
         exec_id = runner_client.submit(files, profile, 60)

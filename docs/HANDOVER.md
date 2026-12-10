@@ -46,7 +46,7 @@ VPS (`~/.npm-global/bin/claude`, tmux session `ai-lab`).
 ```bash
 docker compose ps
 docker compose logs -f --tail 100 api worker runner
-docker compose exec api hal-cli runner-selftest
+docker compose exec worker hal-cli runner-selftest   # the worker owns the exchange volume
 docker compose exec api hal-cli provider-smoke --provider <name> --model <model>   # one real call, costs money for paid providers
 ./backup.sh
 ```
