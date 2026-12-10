@@ -1,0 +1,58 @@
+# Project state
+
+Last updated: 2026-12-10. Version 0.1.0, branch `feature/mvp-vertical-slice`.
+
+## Verification table
+
+"Verified" means it was executed and observed, never merely written.
+
+| Area | Status | How it was verified |
+| --- | --- | --- |
+| Backend unit, API and workflow tests | Verified | `pytest`: 50 passed (Python 3.12, Linux), runner isolation included |
+| Runner isolation | Verified locally | The real runner ran under Linux namespaces (`unshare -n -m`) as root. Generated code ran as uid 20000. Network, DNS, `/etc` writes and reading the inbox all failed. A 3 GB allocation raised `MemoryError`. The timeout killed the process. Symlinks in a request were not followed |
+| Full pipeline, directive to release candidate | Verified with a **test double** | A scripted Ollama-protocol double supplied model output. Buggy code failed in the runner, the fix cycle ran, and the fixed code passed 3/3 tests. Build and RC gate completed, through both the UI and the HTTP end-to-end script |
+| Web UI | Verified locally | Chromium (Playwright) loaded all 13 routes at 390 px and 1440 px with no JavaScript errors. Login, provider set-up, directive submission and both approvals were done through the UI |
+| Docker images and Compose runtime | **Not yet verified** | The build sandbox cannot reach Docker Hub. The CI job `docker-e2e` builds the images, checks container isolation and runs the end-to-end test. Check its result on the pull request |
+| Real AI provider calls (OpenAI, Anthropic, Gemini) | **Not verified** | No API keys were available. Adapters are tested against mocked HTTP responses that follow each vendor's documented protocol |
+| Real Ollama and ComfyUI | **Not verified** | They need the Tailscale link to the home workstation |
+| GitHub Actions integration | **Not verified live** | No valid GitHub token here. Client logic is covered by code review only; no unit tests hit GitHub |
+| VPS deployment | **Not done** | The VPS is unreachable from the build environment (SSH and HTTPS blocked by its network policy). The owner runs `deploy/install.sh` |
+| `preflight.sh`, `install.sh`, `backup.sh` | Partially verified | `shellcheck` is clean and `backup` was tested through `hal-cli backup` locally. The scripts have not run on the VPS |
+| Backup restore | **Not verified** | Steps documented in DEPLOYMENT. Rehearse after deployment |
+| Physical Android phone | **Not verified** | Only the Chromium mobile viewport was tested |
+
+## Not implemented (by design in v0.1)
+
+- Codex CLI and Claude Code CLI agents.
+- Google Play publishing. `play_publisher.py` refuses to run.
+- IoT device control. Inventory only.
+- In-lab Android builds. Android jobs end at a planning report, and builds
+  run in GitHub Actions.
+- Multi-user accounts and roles. There is a single owner.
+
+## Missing credentials and inputs from the owner
+
+| Needed | For | Where to enter |
+| --- | --- | --- |
+| DNS A/AAAA record for the lab hostname | HTTPS and the login URL | DNS provider |
+| Global monthly limit | Any paid model call | Finance |
+| OpenAI, Anthropic and/or Gemini API keys, with prices | Real agents | Agent Registry → Providers and keys |
+| Tailscale on the VPS and the workstation | Ollama and ComfyUI | See DEPLOYMENT §8 |
+| GitHub fine-grained PAT (Actions read/write, Contents read, Metadata read; plot-armor-android only) | Release Center | Agent Registry → Providers and keys |
+| ComfyUI API-format workflow JSON | Asset Factory | ComfyUI provider settings |
+| Google Play service account | Future Play integration | Not used in v0.1 |
+
+## Known limitations
+
+- SQLite with a single worker. This is enough for one owner; PostgreSQL is
+  on the roadmap.
+- The implementation stage writes Python standard-library code only. The
+  runner has pytest but no other third-party packages and no network to
+  install them.
+- Market analysis is model opinion without live data. The UI labels it
+  unverified.
+- Each job implements only the first planned task.
+
+## Open questions
+
+See [REQUIREMENTS.md](REQUIREMENTS.md#open-questions-for-the-owner).
