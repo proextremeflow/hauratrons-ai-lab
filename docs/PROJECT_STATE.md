@@ -8,11 +8,11 @@ Last updated: 2026-12-10. Version 0.1.0, branch `feature/mvp-vertical-slice`.
 
 | Area | Status | How it was verified |
 | --- | --- | --- |
-| Backend unit, API and workflow tests | Verified | `pytest`: 50 passed (Python 3.12, Linux), runner isolation included |
-| Runner isolation | Verified locally | The real runner ran under Linux namespaces (`unshare -n -m`) as root. Generated code ran as uid 20000. Network, DNS, `/etc` writes and reading the inbox all failed. A 3 GB allocation raised `MemoryError`. The timeout killed the process. Symlinks in a request were not followed |
+| Backend unit, API and workflow tests | Verified | `pytest`: 50 passed (Python 3.12, Linux), runner isolation included; green locally and in CI |
+| Runner isolation | Verified locally and in CI | The real runner ran under Linux namespaces (`unshare -n -m`, read-only root mounts) as root. Generated code ran as uid 20000. Network, DNS, `/etc` writes and reading the inbox all failed. A 3 GB allocation raised `MemoryError`. The timeout killed the process. Symlinks in a request were not followed |
 | Full pipeline, directive to release candidate | Verified with a **test double** | A scripted Ollama-protocol double supplied model output. Buggy code failed in the runner, the fix cycle ran, and the fixed code passed 3/3 tests. Build and RC gate completed, through both the UI and the HTTP end-to-end script |
 | Web UI | Verified locally | Chromium (Playwright) loaded all 13 routes at 390 px and 1440 px with no JavaScript errors. Login, provider set-up, directive submission and both approvals were done through the UI |
-| Docker images and Compose runtime | **Not yet verified** | The build sandbox cannot reach Docker Hub. The CI job `docker-e2e` builds the images, checks container isolation and runs the end-to-end test. Check its result on the pull request |
+| Docker images and Compose runtime | Verified in CI | GitHub Actions job `docker-e2e` on PR #1. Both images built and the stack became healthy. `runner-selftest` passed inside the runner container: network blocked, privileges dropped, root FS read-only. `docker inspect` showed `none true [ALL]` and no Docker socket. The HTTP end-to-end test passed against the Compose stack (test double for model answers) |
 | Real AI provider calls (OpenAI, Anthropic, Gemini) | **Not verified** | No API keys were available. Adapters are tested against mocked HTTP responses that follow each vendor's documented protocol |
 | Real Ollama and ComfyUI | **Not verified** | They need the Tailscale link to the home workstation |
 | GitHub Actions integration | **Not verified live** | No valid GitHub token here. Client logic is covered by code review only; no unit tests hit GitHub |

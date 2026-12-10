@@ -13,8 +13,8 @@ VPS (`~/.npm-global/bin/claude`, tmux session `ai-lab`).
 
 ## Next actions, in order
 
-1. Check the CI result on the pull request, especially `docker-e2e`. If it
-   fails, fix it on the branch and do not deploy.
+1. Check that CI on the pull request is still green (all three jobs passed
+   on 2026-12-10). If it fails, fix it on the branch and do not deploy.
 2. With the owner's go-ahead, deploy following [DEPLOYMENT.md](DEPLOYMENT.md):
    1. `cd ~/HAURATRONS && git clone … && cd hauratrons-ai-lab && git checkout feature/mvp-vertical-slice`
    2. `cd deploy && cp .env.example .env`, then set `HAL_DOMAIN`.
