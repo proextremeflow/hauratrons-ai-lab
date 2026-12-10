@@ -1,0 +1,142 @@
+# Hauratrons AI Lab - production stack.
+#
+# A separate Compose project: it shares nothing with other stacks on the host (Midnight Protocol,
+# Plot Armor). The web service listens on 127.0.0.1 only; the existing reverse proxy terminates
+# HTTPS and forwards to it. See docs/DEPLOYMENT.md.
+#
+#   cd deploy && docker compose --env-file .env up -d --build
+
+name: hauratrons-ai-lab
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+x-app-env: &app-env
+  HAL_PUBLIC_ORIGIN: "https://${HAL_DOMAIN:?set HAL_DOMAIN in deploy/.env}"
+  HAL_TRUSTED_HOSTS: "${HAL_DOMAIN},127.0.0.1,localhost"
+  HAL_COOKIE_SECURE: "true"
+  HAL_ALLOW_UNISOLATED_RUNNER: "false"
+
+services:
+  api:
+    image: ${HAL_IMAGE_APP:-hauratrons-ai-lab-app:local}
+    build:
+      context: ..
+      dockerfile: deploy/docker/Dockerfile.app
+    restart: unless-stopped
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      <<: *app-env
+    command:
+      - python
+      - -m
+      - uvicorn
+      - hal.api.app:create_app
+      - --factory
+      - --host=0.0.0.0
+      - --port=8000
+      - --proxy-headers
+      # Only the reverse proxy may set X-Forwarded-For. With a host-level proxy the connection
+      # arrives from the Docker bridge gateway of this project's network (see HAL_SUBNET).
+      - --forwarded-allow-ips=${HAL_FORWARDED_ALLOW_IPS:-172.31.240.1}
+      - --no-server-header
+      - --timeout-keep-alive=30
+    ports:
+      - "127.0.0.1:${HAL_HOST_PORT:-8095}:8000"
+    volumes:
+      - hal-data:/data
+      - hal-exchange:/exchange:ro
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    secrets:
+      - source: hal_master_key
+        target: hal_master_key
+    networks: [hal]
+    mem_limit: 512m
+    pids_limit: 128
+    logging: *logging
+
+  worker:
+    image: ${HAL_IMAGE_APP:-hauratrons-ai-lab-app:local}
+    restart: unless-stopped
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      <<: *app-env
+    command: ["python", "-m", "hal.worker"]
+    healthcheck:
+      disable: true
+    volumes:
+      - hal-data:/data
+      - hal-exchange:/exchange
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+    secrets:
+      - source: hal_master_key
+        target: hal_master_key
+    # Needs outbound HTTPS to the AI providers and GitHub, and the private (Tailscale) route to the
+    # home workstation for Ollama and ComfyUI. It never receives inbound connections.
+    networks: [hal]
+    mem_limit: 768m
+    pids_limit: 128
+    depends_on:
+      api:
+        condition: service_healthy
+    logging: *logging
+
+  runner:
+    image: ${HAL_IMAGE_RUNNER:-hauratrons-ai-lab-runner:local}
+    build:
+      context: ..
+      dockerfile: deploy/docker/Dockerfile.runner
+    restart: unless-stopped
+    # No network at all: generated code cannot reach the internet, the host, the API or the providers.
+    network_mode: none
+    read_only: true
+    init: true
+    # The supervisor keeps only what it needs to drop to uid 20000 per execution and clean up after it.
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID, CHOWN, FOWNER, DAC_OVERRIDE, KILL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - hal-exchange:/exchange
+    tmpfs:
+      - /sandbox:size=512m,mode=0711,noexec,nosuid,nodev
+      - /tmp:size=16m,mode=1777,noexec,nosuid,nodev
+    mem_limit: 1g
+    memswap_limit: 1g
+    cpus: 1.5
+    pids_limit: 256
+    ulimits:
+      nofile: {soft: 1024, hard: 1024}
+      core: 0
+    logging: *logging
+    # Deliberately absent: Docker socket, host paths, secrets, ports, privileged mode.
+
+networks:
+  hal:
+    name: hauratrons-ai-lab
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${HAL_SUBNET:-172.31.240.0/24}
+          gateway: ${HAL_GATEWAY:-172.31.240.1}
+
+volumes:
+  hal-data:
+    name: hauratrons-ai-lab-data
+  hal-exchange:
+    name: hauratrons-ai-lab-exchange
+
+secrets:
+  hal_master_key:
+    # Created by deploy/install.sh: 0400, owned by uid 10001. Back it up offline.
+    file: ${HAL_SECRETS_DIR:-./secrets}/hal_master_key

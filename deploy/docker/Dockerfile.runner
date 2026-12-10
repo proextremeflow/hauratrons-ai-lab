@@ -1,0 +1,35 @@
+# syntax=docker/dockerfile:1.7
+# Isolated execution runner. It has no network (network_mode: none in compose), no Docker socket,
+# a read-only root file system, and runs each execution as an unprivileged user with hard limits.
+# Build context: repository root.
+#   docker build -f deploy/docker/Dockerfile.runner -t hauratrons-ai-lab-runner .
+
+FROM python:3.12-slim-bookworm
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    RUNNER_EXCHANGE=/exchange \
+    RUNNER_SANDBOX=/sandbox \
+    RUNNER_SANDBOX_UID=20000 \
+    RUNNER_SANDBOX_GID=20000 \
+    RUNNER_WORKER_UID=10001 \
+    RUNNER_WORKER_GID=10001
+
+# Account that executions run as. It owns nothing in the image.
+RUN groupadd --system --gid 20000 sandbox \
+ && useradd --system --uid 20000 --gid 20000 --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin sandbox
+
+# Test tooling available to generated code: pytest only, hash-pinned.
+COPY backend/runner/requirements.lock /opt/runner/requirements.lock
+RUN pip install --require-hashes --no-deps -r /opt/runner/requirements.lock
+
+COPY backend/runner/runner.py backend/runner/sandbox_exec.py /opt/runner/
+RUN chmod 0755 /opt/runner && chmod 0644 /opt/runner/*.py \
+ && mkdir -p /exchange /sandbox
+
+# The supervisor starts as root (inside the container, with only the capabilities compose grants)
+# so it can drop to uid 20000 for every execution. Generated code never runs as root.
+WORKDIR /opt/runner
+CMD ["python", "-I", "/opt/runner/runner.py"]

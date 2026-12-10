@@ -1,0 +1,4 @@
+#!/bin/sh
+# Administrative CLI inside the api container, for example:
+#   docker compose exec api hal-cli create-admin --username szymon
+exec python -m hal.cli "$@"
