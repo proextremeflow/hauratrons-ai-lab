@@ -77,6 +77,26 @@ def runs(owner: str, repo: str, branch: str | None = None, p: Principal = Depend
         gh.close()
 
 
+@router.get("/github/repos/{owner}/{repo}/pulls")
+def pulls(owner: str, repo: str, state: str = "open", p: Principal = Depends(current_principal),
+          db: Session = Depends(get_db)) -> list[dict]:
+    gh, _ = _client(db)
+    try:
+        return _call(gh.pulls, f"{owner}/{repo}", state)
+    finally:
+        gh.close()
+
+
+@router.get("/github/repos/{owner}/{repo}/pulls/{number}/checks")
+def pull_checks(owner: str, repo: str, number: int, p: Principal = Depends(current_principal),
+                db: Session = Depends(get_db)) -> dict:
+    gh, _ = _client(db)
+    try:
+        return _call(gh.pull_checks, f"{owner}/{repo}", number)
+    finally:
+        gh.close()
+
+
 @router.get("/github/repos/{owner}/{repo}/runs/{run_id}/artifacts")
 def run_artifacts(owner: str, repo: str, run_id: int, p: Principal = Depends(current_principal),
                   db: Session = Depends(get_db)) -> list[dict]:

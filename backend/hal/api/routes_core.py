@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import audit, finance, runner_client
+from .. import audit, estimate, finance, runner_client
 from ..db import get_db, session_scope, utcnow
 from ..models import (AgentRole, Approval, Artifact, Device, Execution, Heartbeat, Job, KnowledgeDoc, LogEntry, ModelPrice,
                       Project, Provider, ProviderCall, Setting, Task)
@@ -365,6 +365,23 @@ def create_job(body: JobIn, p: Principal = Depends(current_principal), db: Sessi
                             architecture_gate=body.architecture_gate)
     audit.record(db, p.name, "job_create", target=f"job:{job.id}", ip=p.ip, details={"budget_usd": body.budget_usd})
     return _job_row(db, job)
+
+
+class EstimateIn(BaseModel):
+    project_id: int
+    directive: str = Field(default="", max_length=20000)
+    budget_usd: float = Field(default=1.0, gt=0, le=1000)
+    max_task_attempts: int = Field(default=3, ge=1, le=6)
+    max_fix_cycles: int = Field(default=2, ge=0, le=5)
+
+
+@router.post("/jobs/estimate")
+def estimate_job(body: EstimateIn, p: Principal = Depends(current_principal), db: Session = Depends(get_db)) -> dict:
+    """Cost upper bound and blockers for a job before it is created. Makes no provider calls."""
+    project = _get(db, Project, body.project_id, "Project")
+    return estimate.estimate_job(db, PIPELINE_FOR_KIND.get(project.kind, "planning"), body.directive,
+                                 budget_usd=body.budget_usd, max_task_attempts=body.max_task_attempts,
+                                 max_fix_cycles=body.max_fix_cycles)
 
 
 @router.get("/jobs")
