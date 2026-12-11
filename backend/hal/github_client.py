@@ -3,6 +3,9 @@
 Use a fine-grained personal access token restricted to the repositories you
 list in the provider's ``allowed_repos`` setting, with these permissions:
 Actions: read and write (dispatch + artifacts), Contents: read, Metadata: read.
+Pull request and check views additionally need Pull requests: read and
+Checks: read (Commit statuses: read for legacy status checks). The lab never
+writes to pull requests: it does not comment, approve or merge.
 """
 
 from __future__ import annotations
@@ -142,6 +145,47 @@ class GitHubClient:
             raise ProviderError(f"github: HTTP {resp.status_code}: {_msg(resp)}")
         return resp.content
 
+    def pulls(self, repo: str, state: str = "open", per_page: int = 20) -> list[dict[str, Any]]:
+        if state not in ("open", "closed", "all"):
+            raise ProviderError("github: invalid pull request state")
+        data = self._get(f"/repos/{self.check_repo(repo)}/pulls", state=state, per_page=min(max(per_page, 1), 50),
+                         sort="updated", direction="desc")
+        return [
+            {
+                "number": p.get("number"), "title": p.get("title"), "state": p.get("state"), "draft": bool(p.get("draft")),
+                "merged": bool(p.get("merged_at")), "head": (p.get("head") or {}).get("ref"),
+                "base": (p.get("base") or {}).get("ref"), "sha": ((p.get("head") or {}).get("sha") or "")[:12],
+                "author": (p.get("user") or {}).get("login"), "updated_at": p.get("updated_at"),
+                "html_url": p.get("html_url"),
+            }
+            for p in data
+        ]
+
+    def pull_checks(self, repo: str, number: int) -> dict[str, Any]:
+        """Head commit check runs and legacy statuses for one pull request, with a summary verdict."""
+        full = self.check_repo(repo)
+        pr = self._get(f"/repos/{full}/pulls/{int(number)}")
+        sha = (pr.get("head") or {}).get("sha") or ""
+        if not re.fullmatch(r"[0-9a-f]{40}", sha):
+            raise ProviderError("github: pull request has no valid head commit")
+        runs = self._get(f"/repos/{full}/commits/{sha}/check-runs", per_page=100).get("check_runs", [])
+        statuses = self._get(f"/repos/{full}/commits/{sha}/status").get("statuses", [])
+        checks = [
+            {"name": c.get("name"), "status": c.get("status"), "conclusion": c.get("conclusion"),
+             "html_url": c.get("html_url"), "app": (c.get("app") or {}).get("slug")}
+            for c in runs
+        ] + [
+            {"name": s.get("context"), "status": "completed" if s.get("state") != "pending" else "in_progress",
+             "conclusion": {"success": "success", "failure": "failure", "error": "failure"}.get(s.get("state") or "", None),
+             "html_url": s.get("target_url"), "app": "status"}
+            for s in statuses
+        ]
+        return {
+            "number": pr.get("number"), "title": pr.get("title"), "state": pr.get("state"), "draft": bool(pr.get("draft")),
+            "merged": bool(pr.get("merged")), "mergeable_state": pr.get("mergeable_state"), "sha": sha[:12],
+            "html_url": pr.get("html_url"), "checks": checks, "verdict": checks_verdict(checks),
+        }
+
     # -- write (approval-gated by the caller) -------------------------------
 
     def dispatch(self, repo: str, workflow_id: int | str, ref: str, inputs: dict[str, str] | None = None) -> None:
@@ -157,6 +201,17 @@ class GitHubClient:
 
     def close(self) -> None:
         self._client.close()
+
+
+def checks_verdict(checks: list[dict[str, Any]]) -> str:
+    """Summarise checks: "none", "pending", "failing" or "passing". Skipped and neutral count as passing."""
+    if not checks:
+        return "none"
+    if any(c.get("conclusion") in ("failure", "timed_out", "cancelled", "action_required", "startup_failure") for c in checks):
+        return "failing"
+    if any(c.get("status") != "completed" for c in checks):
+        return "pending"
+    return "passing"
 
 
 def extract_apks(zip_bytes: bytes, max_total: int = 800 * 1024 * 1024) -> list[tuple[str, bytes]]:

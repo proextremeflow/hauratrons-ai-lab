@@ -24,7 +24,7 @@ export async function render(view) {
   add(view, h("h2", {}, "Android builds on GitHub Actions"));
   if (!gh.configured) {
     add(view, h("div", { class: "notice wait" },
-      h("p", {}, "GitHub is not connected. Add a GitHub provider with a fine-grained token limited to proextremeflow/plot-armor-android (Actions read and write, Contents read, Metadata read), list the repository as allowed, and run the connection test."),
+      h("p", {}, "GitHub is not connected. Add a GitHub provider with a fine-grained token limited to proextremeflow/plot-armor-android (Actions read and write, Contents read, Metadata read; add Pull requests, Checks and Commit statuses read for the PR view), list the repository as allowed, and run the connection test."),
       h("p", {}, h("button", { class: "primary", onclick: () => go("#/agents/providers") }, "Add GitHub"))));
   } else {
     if (gh.last_test_ok === false) add(view, h("div", { class: "notice fault" }, h("p", {}, `GitHub connection test failed: ${gh.last_test_message}`)));
@@ -58,11 +58,44 @@ function repoPanel(repo, project) {
   const runsBox = h("div", {}, h("p", { class: "muted" }, "Loading runs…"));
   const artBox = h("div", {});
   const wfBox = h("div", {});
+  const prBox = h("div", {}, h("p", { class: "muted" }, "Loading pull requests…"));
   const panel = h("div", { class: "plate" },
     h("div", { class: "page-head" }, h("h3", {}, repo), h("button", { class: "small", onclick: () => load() }, "Refresh")),
-    wfBox, h("h3", {}, "Recent runs"), runsBox, artBox);
+    wfBox, h("h3", {}, "Pull requests"), prBox, h("h3", {}, "Recent runs"), runsBox, artBox);
+
+  async function loadPulls() {
+    try {
+      const prs = await get(`${base}/pulls?state=open`);
+      fill(prBox, table([
+        { label: "PR", render: (x) => `#${x.number} ${x.title}` },
+        { label: "Branch", render: (x) => h("span", { class: "mono" }, `${x.head} → ${x.base}`) },
+        { label: "State", render: (x) => x.draft ? "draft" : x.state },
+        { label: "Checks", render: (x) => checksCell(x) },
+        { label: "Updated", render: (x) => when(x.updated_at) },
+        { label: "", render: (x) => h("a", { href: x.html_url, target: "_blank", rel: "noopener noreferrer", onclick: (e) => e.stopPropagation() }, "GitHub") },
+      ], prs) || h("p", { class: "empty" }, "No open pull requests."),
+      h("p", { class: "hint" }, "Read-only. The lab never comments on, approves or merges pull requests; merging stays with you on GitHub."));
+    } catch (err) {
+      fill(prBox, h("div", { class: "notice fault" }, h("p", {}, err.status === 403
+        ? "The GitHub token cannot read pull requests. Add Pull requests: read and Checks: read to the fine-grained token."
+        : err.message)));
+    }
+  }
+
+  function checksCell(pr) {
+    const cell = h("span", {}, h("button", { class: "small", onclick: (e) => { e.stopPropagation(); act(e.currentTarget, async () => {
+      const c = await get(`${base}/pulls/${pr.number}/checks`);
+      const state = { passing: "succeeded", failing: "failed", pending: "running", none: "skipped" }[c.verdict];
+      const failed = c.checks.filter((k) => ["failure", "timed_out", "cancelled", "action_required", "startup_failure"].includes(k.conclusion));
+      fill(cell, h("span", { class: "status", title: c.checks.map((k) => `${k.name}: ${k.conclusion || k.status}`).join("\n") },
+        lamp(state), `${c.verdict} (${c.checks.length})`),
+        failed.length ? h("span", { class: "small muted" }, ` failed: ${failed.map((k) => k.name).join(", ")}`) : null);
+    }); } }, "Check"));
+    return cell;
+  }
 
   async function load() {
+    loadPulls();
     try {
       const [wfs, runs] = await Promise.all([get(`${base}/workflows`), get(`${base}/runs`)]);
       paintWorkflows(wfs);

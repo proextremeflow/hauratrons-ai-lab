@@ -40,6 +40,10 @@ artifact and owner decision is recorded.
   - Lists GitHub Actions workflows and runs for allow-listed repositories.
   - Imports APK artifacts.
   - Requests workflow runs only through an owner approval.
+- v0.2 additions (branch `feature/command-center-v0.2`):
+  - voice dictation of directives, on-device by default;
+  - a cost estimate and a list of blockers before a job is queued;
+  - read-only pull request and CI check status in the Release Center.
 - Eleven sections: Command Center, Projects, Agent Registry, Live Operations,
   Asset Factory, Knowledge Base, Testing Center, Release Center, Finance, IoT
   Devices and Security.
@@ -76,6 +80,8 @@ artifact and owner decision is recorded.
 - [docs/TEST_PLAN.md](docs/TEST_PLAN.md): test levels and how to run them.
 - [docs/PROJECT_STATE.md](docs/PROJECT_STATE.md): verification status of each feature.
 - [docs/ROADMAP.md](docs/ROADMAP.md): planned work.
+- [docs/AGENT_EXECUTION_MODES.md](docs/AGENT_EXECUTION_MODES.md): API agents versus Claude Code / Codex CLI, billing and licensing.
+- [docs/REPOSITORY_EXPOSURE.md](docs/REPOSITORY_EXPOSURE.md): public repository review and visibility proposal.
 - [docs/HANDOVER.md](docs/HANDOVER.md): instructions for the next engineer or agent.
 - [AGENTS.md](AGENTS.md) and [CLAUDE.md](CLAUDE.md): rules for AI coding agents working on this repository.
 

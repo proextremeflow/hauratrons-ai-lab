@@ -93,6 +93,14 @@ own: username, session IPs and audit trail.
 - Prompts are sent to third-party model providers, so the owner must not put
   personal data of others into directives. Provider data-processing terms
   apply.
+- Voice dictation (v0.2) uses the browser's Web Speech API. The control asks
+  for on-device recognition (`processLocally`) and refuses to start when the
+  browser cannot guarantee it, unless the owner ticks "Allow the browser's
+  cloud speech service" on that device. With that opt-in, audio goes to the
+  browser vendor's speech service (Google, in Chrome). Audio never reaches
+  the lab server; only the final text is submitted with the form. The
+  `Permissions-Policy` header allows the microphone for the lab's own origin
+  only.
 
 ## Open items
 

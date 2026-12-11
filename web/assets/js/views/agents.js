@@ -18,7 +18,7 @@ const SECRET_HINT = {
   gemini: "API key from Google AI Studio, restricted to the Generative Language API.",
   ollama: "Optional bearer token if your private proxy requires one.",
   comfyui: "Optional bearer token if your private proxy requires one.",
-  github: "Fine-grained token limited to the listed repositories: Actions read and write, Contents read, Metadata read.",
+  github: "Fine-grained token limited to the listed repositories: Actions read and write, Contents read, Metadata read, plus Pull requests, Checks and Commit statuses read for the PR view.",
 };
 
 export async function render(view, args) {
