@@ -260,3 +260,11 @@ ul.checks li:last-child { border-bottom: 0; }
   .stage .meta { margin-top: 0; width: 100%; }
   .plate { padding: var(--s3) var(--s4); }
 }
+
+/* v0.2: voice dictation and pre-submission estimate */
+.voice { margin: var(--s2) 0 var(--s3); }
+.voice .row > select { flex: 0 1 160px; }
+button.mic { min-height: 48px; min-width: 120px; }
+button.mic[aria-pressed="true"] { background: var(--lamp-fault); border-color: var(--lamp-fault); color: #fff; }
+.estimate { margin-top: var(--s3); }
+.estimate p { margin: 0 0 var(--s1); }

@@ -1,6 +1,7 @@
 // Command Center: issue a product directive, act on approvals, watch recent jobs.
 import { get, post } from "../api.js";
-import { h, field, usd, act, add } from "../dom.js";
+import { h, field, usd, act, add, fill } from "../dom.js";
+import { dictationControl } from "../voice.js";
 import { go, refreshStrip } from "../app.js";
 import { approvalsList, jobsTable, heading } from "./shared.js";
 
@@ -32,6 +33,35 @@ export async function render(view) {
   };
   project.addEventListener("change", updateNote);
   updateNote();
+  // --- cost estimate before submission (no model calls)
+  const estimateBox = h("div", { class: "estimate", "aria-live": "polite" });
+  let estTimer;
+  const estimateNow = async () => {
+    if (!project.value) return;
+    try {
+      const e = await post("/api/jobs/estimate", {
+        project_id: Number(project.value), directive: directive.value, budget_usd: Number(budget.value) || 1,
+        max_task_attempts: Number(attempts.value) || 1, max_fix_cycles: Number(cycles.value) || 0,
+      });
+      fill(estimateBox,
+        h("p", {}, h("b", {}, "Estimated model cost: "), e.uses_paid_providers
+          ? `up to ${usd(e.single_pass_usd)} if every stage passes first time, up to ${usd(e.worst_case_usd)} with every retry and fix cycle.`
+          : "free (local models only)."),
+        e.uses_paid_providers ? h("p", { class: "hint" },
+          `Monthly: ${usd(e.spent_this_month_usd)} spent of ${e.global_monthly_limit_usd > 0 ? usd(e.global_monthly_limit_usd, 2) : "no limit set (paid calls blocked)"}.`
+          + (e.budget_covers_single_pass ? "" : " This job's budget is below the single-pass estimate; it will pause for more budget.")) : null,
+        e.blockers.length ? h("div", { class: "notice wait" }, h("p", {}, "These stages cannot run yet:"),
+          h("ul", { class: "plain" }, e.blockers.map((b) => h("li", {}, b)))) : null,
+        h("p", { class: "hint" }, e.note));
+    } catch (err) {
+      fill(estimateBox, h("p", { class: "hint" }, `Estimate unavailable: ${err.message}`));
+    }
+  };
+  const scheduleEstimate = () => { clearTimeout(estTimer); estTimer = setTimeout(estimateNow, 600); };
+  for (const el of [project, directive, budget, attempts, cycles]) el.addEventListener("input", scheduleEstimate);
+  project.addEventListener("change", scheduleEstimate);
+  scheduleEstimate();
+
   const configured = status.providers.some((p) => p.enabled && p.last_test_ok && p.kind !== "github" && p.kind !== "comfyui");
   const submit = h("button", { class: "primary", type: "submit" }, "Start production job");
   const form = h("form", { class: "plate", onsubmit: (e) => {
@@ -51,11 +81,13 @@ export async function render(view) {
     field("Project", project), pipelineNote,
     field("Title", title),
     field("Directive", directive, "One comprehensive prompt. The agents turn it into requirements, open questions and a plan."),
+    dictationControl(directive),
     h("div", { class: "row" },
       field("Budget for this job (USD)", budget, "Model calls stop at this limit until you raise it."),
       field("Attempts per stage", attempts),
       field("Fix cycles", cycles, "Review or test failures send code back this many times.")),
     h("label", { class: "check" }, gate, "Ask me to approve the architecture before any code is written"),
+    estimateBox,
     h("div", { class: "actions" }, submit));
 
   add(view, 
