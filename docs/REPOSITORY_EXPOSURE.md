@@ -58,13 +58,11 @@ hostname resolves.
 The repository is less important than the running service. Recommended
 default for the deployed lab:
 
-- Serve the panel only on the Tailscale interface (or restrict Caddy with a
-  `remote_ip` matcher to the tailnet range) and install Tailscale on the
-  owner's Android phone. Then `ailab.hauratrons.pl` can resolve to a
-  Tailscale address or not be public at all.
-- If the owner wants it reachable from the open internet, keep password +
-  TOTP mandatory, lockout on, and never add an unauthenticated endpoint that
-  creates or runs jobs.
+- **Decided 2026-12-11 (ADR-0001): tailnet-only.** The panel is served only
+  through Tailscale Serve on the node's `*.ts.net` name, with least-privilege
+  grants (`deploy/tailscale/policy.hujson`), never Funnel and never a public
+  reverse-proxy route. Tailscale runs on the owner's Android phone. Password or
+  passkey plus mandatory MFA, RBAC and step-up still apply on the tailnet.
 
 ## DNS for `ailab.hauratrons.pl`
 
@@ -79,5 +77,6 @@ dig +short AAAA ailab.hauratrons.pl
 ```
 
 Ownership: confirm the domain is registered to the owner in the registrar's
-panel. Create the record only after deciding between public and tailnet-only
-access.
+panel. Under ADR-0001 the AI Lab gets **no** public DNS record; if
+`ailab.hauratrons.pl` already exists and points at the VPS, its removal is part
+of the migration in `security/DEPLOYMENT_TAILNET.md` (owner approval needed).

@@ -1,8 +1,9 @@
 # Hauratrons AI Lab - production stack.
 #
 # A separate Compose project: it shares nothing with other stacks on the host (Midnight Protocol,
-# Plot Armor). The web service listens on 127.0.0.1 only; the existing reverse proxy terminates
-# HTTPS and forwards to it. See docs/DEPLOYMENT.md.
+# Plot Armor). The web service listens on 127.0.0.1 only. It is published exclusively on the
+# tailnet with Tailscale Serve (HTTPS, tailnet certificate); there is no public reverse-proxy
+# route and Funnel is forbidden. See docs/security/DEPLOYMENT_TAILNET.md and ADR-0001.
 #
 #   cd deploy && docker compose --env-file .env up -d --build
 
@@ -19,6 +20,8 @@ x-app-env: &app-env
   HAL_TRUSTED_HOSTS: "${HAL_DOMAIN},127.0.0.1,localhost"
   HAL_COOKIE_SECURE: "true"
   HAL_ALLOW_UNISOLATED_RUNNER: "false"
+  HAL_REQUIRE_TAILNET_IDENTITY: "${HAL_REQUIRE_TAILNET_IDENTITY:-true}"
+  HAL_STEP_UP_MINUTES: "${HAL_STEP_UP_MINUTES:-5}"
 
 services:
   api:

@@ -70,6 +70,46 @@ def init_db() -> None:
         row = conn.execute(text("SELECT version FROM schema_version")).first()
         if row is None:
             conn.execute(text("INSERT INTO schema_version (version) VALUES (1)"))
+            row = (1,)
+        if row[0] < 2:
+            _migrate_to_2(conn)
+            conn.execute(text("UPDATE schema_version SET version = 2"))
+
+
+# Columns added in schema version 2 (RBAC, MFA enforcement, step-up, tailnet identity binding).
+_V2_COLUMNS = {
+    "users": [
+        ("role", "VARCHAR(16) NOT NULL DEFAULT 'viewer'"),
+        ("disabled", "BOOLEAN NOT NULL DEFAULT 0"),
+        ("totp_last_counter", "INTEGER NOT NULL DEFAULT 0"),
+        ("tailnet_login", "VARCHAR(255) NOT NULL DEFAULT ''"),
+    ],
+    "auth_sessions": [
+        ("mfa_at", "DATETIME"),
+        ("stepped_up_at", "DATETIME"),
+        ("amr", "VARCHAR(64) NOT NULL DEFAULT ''"),
+    ],
+}
+
+
+def _migrate_to_2(conn) -> None:
+    """Add the v2 columns to a database created by version 1, then promote existing users.
+
+    Version 1 had exactly one kind of account, the administrator, so every user that existed
+    before this migration becomes an owner. All v1 sessions are ended so that nobody keeps a
+    session that never passed the new MFA rules.
+    """
+    added_users_role = False
+    for table, columns in _V2_COLUMNS.items():
+        existing = {r[1] for r in conn.execute(text(f"PRAGMA table_info({table})"))}
+        for name, ddl in columns:
+            if name not in existing:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+                if table == "users" and name == "role":
+                    added_users_role = True
+    if added_users_role:
+        conn.execute(text("UPDATE users SET role = 'owner'"))
+        conn.execute(text("UPDATE auth_sessions SET revoked = 1"))
 
 
 @contextmanager

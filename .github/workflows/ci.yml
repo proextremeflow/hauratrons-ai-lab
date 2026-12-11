@@ -52,7 +52,7 @@ jobs:
       - name: Compose file
         run: |
           cp deploy/.env.example deploy/.env
-          sed -i 's/ailab.example.org/ci.invalid/' deploy/.env
+          sed -i 's/ailab.example.ts.net/ci.invalid/' deploy/.env
           mkdir -p deploy/secrets && touch deploy/secrets/hal_master_key
           docker compose --env-file deploy/.env -f deploy/compose.yaml config -q
       - name: No secrets or server addresses committed
@@ -101,7 +101,9 @@ jobs:
         working-directory: deploy
         run: |
           cp .env.example .env
-          sed -i "s/ailab.example.org/${HAL_DOMAIN}/" .env
+          sed -i "s/ailab.example.ts.net/${HAL_DOMAIN}/" .env
+          # The job approvals below happen minutes after enrolment; keep the step-up window open for CI.
+          sed -i "s/^HAL_STEP_UP_MINUTES=.*/HAL_STEP_UP_MINUTES=30/" .env
           docker compose --env-file .env -f compose.yaml build --pull
       - name: Master key (as install.sh creates it)
         working-directory: deploy
@@ -137,8 +139,9 @@ jobs:
           python -m pip install --require-hashes --no-deps -r ../backend/requirements-test.lock
           PW=$(docker compose --env-file .env -f compose.yaml exec -T api hal-cli create-admin --username ci-admin --generate | sed -n 's/.*): //p')
           test -n "$PW"
+          docker compose --env-file .env -f compose.yaml exec -T api hal-cli set-tailnet-login --username ci-admin --login ci-admin@ci.invalid
           python ../backend/tests/e2e/run_e2e.py --base http://127.0.0.1:8095 --host "${HAL_DOMAIN}" \
-            --user ci-admin --password "$PW" --double-url http://scripted-double:11999
+            --user ci-admin --password "$PW" --double-url http://scripted-double:11999 --tailnet-login ci-admin@ci.invalid
       - name: Logs
         if: always()
         working-directory: deploy

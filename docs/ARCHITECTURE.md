@@ -3,11 +3,11 @@
 ## Context
 
 ```
- Phone / desktop browser
-        │ HTTPS (Caddy on the VPS, Let's Encrypt)
+ Phone / desktop on the tailnet (PWA)
+        │ HTTPS, tailnet only (Tailscale Serve, *.ts.net certificate)
         ▼
  ┌──────────────────────── OVH VPS ("COMMAND") ────────────────────────┐
- │ Caddy ──► 127.0.0.1:8095 ──► api  (FastAPI, uid 10001, read-only)  │
+ │ tailscaled ──► 127.0.0.1:8095 ──► api (FastAPI, uid 10001, RBAC)   │
  │                                │                                    │
  │                          SQLite /data (WAL)                         │
  │                                │                                    │
@@ -26,9 +26,12 @@
 ```
 
 The lab is one Docker Compose project, `hauratrons-ai-lab`, with its own
-network, volumes and secret. It reuses the VPS's existing Caddy as the TLS
-reverse proxy, through a single site block. It publishes only one port, bound
-to loopback.
+network, volumes and secret. It is published only on the tailnet with
+Tailscale Serve; it has no public reverse-proxy route and never uses Funnel
+([ADR-0001](security/ADR-0001-public-private-split.md)). It publishes only one
+port, bound to loopback. Every API route passes the RBAC policy in
+`hal/security/rbac.py` (deny by default, mandatory MFA, step-up for sensitive
+actions).
 
 ## Components
 
@@ -185,4 +188,5 @@ set in IBM Plex Sans Condensed with Plex Mono for logs. The layout responds
 from 360 px phones to desktop.
 
 Live logs use Server-Sent Events (`/api/jobs/{id}/stream` and
-`/api/logs/stream`), and Caddy is configured with `flush_interval -1`.
+`/api/logs/stream`). Whether Tailscale Serve forwards them without buffering
+has not been checked yet (see `docs/security/AUTH_ACCEPTANCE_TESTS.md`, deployed checks).

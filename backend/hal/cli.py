@@ -3,6 +3,11 @@
     hal-cli create-admin --username NAME        create the administrator (prompts for a password)
     hal-cli reset-password --username NAME      set a new password and end all sessions
     hal-cli disable-totp --username NAME        turn off two-factor sign-in (lost phone)
+    hal-cli reset-factors --username NAME       remove TOTP and all passkeys, end sessions (lost devices)
+    hal-cli create-user --username NAME --role {owner,collaborator,viewer} [--tailnet-login LOGIN]
+    hal-cli set-role --username NAME --role ROLE
+    hal-cli set-tailnet-login --username NAME --login LOGIN
+                                                bind an account to its Tailscale login
     hal-cli generate-key                        print a new master key
     hal-cli runner-selftest                     run fixed probes through the real runner
     hal-cli provider-smoke --provider NAME --model MODEL
@@ -50,6 +55,15 @@ def _read_password(username: str, generate: bool) -> str:
 
 
 def create_admin(username: str, generate: bool) -> int:
+    return create_user(username, "owner", generate)
+
+
+def create_user(username: str, role: str, generate: bool, tailnet_login: str = "") -> int:
+    from .security import rbac
+
+    if role not in rbac.ROLES:
+        print(f"Role must be one of: {', '.join(rbac.ROLES)}")
+        return 1
     init_db()
     with session_scope() as db:
         if db.scalar(select(User).where(User.username == username)):
@@ -57,12 +71,47 @@ def create_admin(username: str, generate: bool) -> int:
             return 1
     pw = _read_password(username, generate)
     with session_scope() as db:
-        db.add(User(username=username, password_hash=passwords.hash_password(pw)))
+        db.add(User(username=username, password_hash=passwords.hash_password(pw), role=role,
+                    tailnet_login=tailnet_login.strip().lower()))
         from . import audit
 
-        audit.record(db, "cli", "admin_create", target=username)
-    print(f"Administrator {username} created. Sign in, then turn on two-factor sign-in under Security.")
+        audit.record(db, "cli", "user_create", target=username, details={"role": role})
+    print(f"User {username} ({role}) created. The first sign-in only allows enrolling a passkey or an "
+          "authenticator app; everything else unlocks after that.")
     return 0
+
+
+def _update_user(username: str, action: str, **fields) -> int:
+    init_db()
+    with session_scope() as db:
+        user = db.scalar(select(User).where(User.username == username))
+        if user is None:
+            print(f"No user {username}.")
+            return 1
+        for k, v in fields.items():
+            setattr(user, k, v)
+        for s in db.scalars(select(AuthSession).where(AuthSession.user_id == user.id)):
+            s.revoked = True
+        from . import audit
+
+        audit.record(db, "cli", action, target=username, details={k: (v if k == "role" else True) for k, v in fields.items()})
+    print("Done; the user's sessions were ended.")
+    return 0
+
+
+def reset_factors(username: str) -> int:
+    init_db()
+    from sqlalchemy import delete
+
+    from .models import WebAuthnCredential
+
+    with session_scope() as db:
+        user = db.scalar(select(User).where(User.username == username))
+        if user is None:
+            print(f"No user {username}.")
+            return 1
+        db.execute(delete(WebAuthnCredential).where(WebAuthnCredential.user_id == user.id))
+    return _update_user(username, "factors_reset", totp_enabled=False, totp_secret_enc=None)
 
 
 def reset_password(username: str, generate: bool) -> int:
@@ -202,6 +251,19 @@ def main(argv: list[str] | None = None) -> int:
         sp.add_argument("--generate", action="store_true", help="generate a strong random password")
     sp = sub.add_parser("disable-totp")
     sp.add_argument("--username", required=True)
+    sp = sub.add_parser("reset-factors")
+    sp.add_argument("--username", required=True)
+    sp = sub.add_parser("create-user")
+    sp.add_argument("--username", required=True)
+    sp.add_argument("--role", required=True, choices=["owner", "collaborator", "viewer"])
+    sp.add_argument("--tailnet-login", default="")
+    sp.add_argument("--generate", action="store_true", help="generate a strong random password")
+    sp = sub.add_parser("set-role")
+    sp.add_argument("--username", required=True)
+    sp.add_argument("--role", required=True, choices=["owner", "collaborator", "viewer"])
+    sp = sub.add_parser("set-tailnet-login")
+    sp.add_argument("--username", required=True)
+    sp.add_argument("--login", required=True)
     sub.add_parser("generate-key")
     sub.add_parser("runner-selftest")
     sp = sub.add_parser("provider-smoke")
@@ -216,6 +278,14 @@ def main(argv: list[str] | None = None) -> int:
         return reset_password(args.username, args.generate)
     if args.cmd == "disable-totp":
         return disable_totp(args.username)
+    if args.cmd == "reset-factors":
+        return reset_factors(args.username)
+    if args.cmd == "create-user":
+        return create_user(args.username, args.role, args.generate, args.tailnet_login)
+    if args.cmd == "set-role":
+        return _update_user(args.username, "role_change", role=args.role)
+    if args.cmd == "set-tailnet-login":
+        return _update_user(args.username, "tailnet_login_set", tailnet_login=args.login.strip().lower())
     if args.cmd == "generate-key":
         print(crypto.generate_key())
         return 0

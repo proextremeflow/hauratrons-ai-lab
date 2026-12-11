@@ -5,7 +5,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -14,7 +14,8 @@ from .. import __version__
 from ..config import get_settings
 from ..db import init_db, session_scope
 from ..workflow.pipeline import seed
-from . import routes_auth, routes_core, routes_github
+from . import routes_auth, routes_core, routes_github, routes_passkeys, routes_users
+from .deps import authorize
 
 CSP = (
     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; "
@@ -73,9 +74,11 @@ def create_app() -> FastAPI:
     def health() -> dict:
         return {"status": "ok", "version": __version__}
 
-    app.include_router(routes_auth.router)
-    app.include_router(routes_core.router)
-    app.include_router(routes_github.router)
+    # Every API router goes through the RBAC policy (hal/security/rbac.py): deny by default,
+    # role check, MFA, step-up for sensitive actions. Never include a router without it.
+    guarded = [Depends(authorize)]
+    for module in (routes_auth, routes_passkeys, routes_users, routes_core, routes_github):
+        app.include_router(module.router, dependencies=guarded)
 
     web = settings.web_dir.resolve()
 
@@ -88,7 +91,8 @@ def create_app() -> FastAPI:
             raise HTTPException(404, "Not found.")
         if not target.is_file():
             target = web / "index.html"
-        headers = {"Cache-Control": "no-cache"} if target.name == "index.html" else {"Cache-Control": "public, max-age=3600"}
+        fresh = target.name in {"index.html", "sw.js", "manifest.json"}
+        headers = {"Cache-Control": "no-cache"} if fresh else {"Cache-Control": "public, max-age=3600"}
         return FileResponse(target, headers=headers)
 
     return app

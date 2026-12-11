@@ -38,6 +38,9 @@ class Settings:
     worker_poll_seconds: float
     runner_timeout_seconds: int
     public_origin: str
+    step_up_minutes: int = 5
+    require_tailnet_identity: bool = False
+    tailnet_identity_header: str = "Tailscale-User-Login"
     trusted_hosts: list[str] = field(default_factory=list)
 
     @property
@@ -47,6 +50,13 @@ class Settings:
     @property
     def artifacts_dir(self) -> Path:
         return self.data_dir / "artifacts"
+
+    @property
+    def rp_id(self) -> str:
+        """WebAuthn relying party id: the host name of the public origin."""
+        from urllib.parse import urlsplit
+
+        return urlsplit(self.public_origin).hostname or "localhost"
 
     @property
     def cookie_name(self) -> str:
@@ -71,6 +81,9 @@ def load_settings() -> Settings:
         worker_poll_seconds=float(os.environ.get("HAL_WORKER_POLL_SECONDS", "2")),
         runner_timeout_seconds=_int("HAL_RUNNER_TIMEOUT_SECONDS", 180),
         public_origin=os.environ.get("HAL_PUBLIC_ORIGIN", "").rstrip("/"),
+        step_up_minutes=_int("HAL_STEP_UP_MINUTES", 5),
+        require_tailnet_identity=_bool("HAL_REQUIRE_TAILNET_IDENTITY", False),
+        tailnet_identity_header=os.environ.get("HAL_TAILNET_IDENTITY_HEADER", "Tailscale-User-Login"),
         trusted_hosts=hosts,
     )
 

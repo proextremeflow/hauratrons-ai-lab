@@ -30,6 +30,7 @@ cd ../deploy && docker compose --env-file .env config -q                      # 
   project. Midnight Protocol and Plot Armor must keep running.
 - Run `deploy/preflight.sh` before any change and read
   `deploy/preflight-report.txt`.
-- Do not edit the main Caddyfile by hand while `install.sh --caddy-host` is
-  managing the import. Validate with `caddy validate` before reloading.
+- The lab is tailnet-only (docs/security/ADR-0001-public-private-split.md):
+  never add a public reverse-proxy route or use `tailscale funnel` for it.
+  Every new API route needs an entry in `backend/hal/security/rbac.py`.
 - Never print or copy `deploy/secrets/hal_master_key` anywhere.
