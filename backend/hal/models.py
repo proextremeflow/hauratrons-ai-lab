@@ -34,6 +34,17 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     password_changed_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    # Server-side RBAC role: owner, collaborator or viewer (see hal/security/rbac.py). Any other
+    # value is denied everywhere. There is no public registration: users come from hal-cli or
+    # from an owner through /api/users.
+    role: Mapped[str] = mapped_column(String(16), default="viewer")
+    disabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Highest TOTP time step accepted so far; a code is never accepted twice (replay protection).
+    totp_last_counter: Mapped[int] = mapped_column(Integer, default=0)
+    # Tailscale login (e.g. name@example.com) this account is bound to. When
+    # HAL_REQUIRE_TAILNET_IDENTITY is on, requests must arrive through Tailscale Serve from a
+    # device signed in as exactly this login.
+    tailnet_login: Mapped[str] = mapped_column(String(255), default="")
 
 
 class AuthSession(Base):
@@ -48,6 +59,41 @@ class AuthSession(Base):
     ip: Mapped[str] = mapped_column(String(64), default="")
     user_agent: Mapped[str] = mapped_column(String(255), default="")
     revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+    # When the session last proved a second factor (TOTP or a user-verified passkey).
+    # NULL means the session is limited to enrolling a first factor.
+    mfa_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # When the session last passed step-up authentication (fresh TOTP or passkey).
+    stepped_up_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Authentication methods used, RFC 8176 style: "pwd", "otp", "hwk", "user".
+    amr: Mapped[str] = mapped_column(String(64), default="")
+
+
+class WebAuthnCredential(Base):
+    """A passkey registered by a user (WebAuthn, verified with the py_webauthn library)."""
+
+    __tablename__ = "webauthn_credentials"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    credential_id: Mapped[str] = mapped_column(String(512), unique=True)  # base64url
+    public_key: Mapped[str] = mapped_column(Text)  # base64url COSE key
+    sign_count: Mapped[int] = mapped_column(Integer, default=0)
+    transports: Mapped[list[str]] = mapped_column(JSON, default=list)
+    name: Mapped[str] = mapped_column(String(64), default="Passkey")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class WebAuthnChallenge(Base):
+    """Single-use server-side challenge for a passkey ceremony (expires after a few minutes)."""
+
+    __tablename__ = "webauthn_challenges"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    handle_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    purpose: Mapped[str] = mapped_column(String(16))  # register | login | step_up
+    challenge: Mapped[str] = mapped_column(String(128))  # base64url
+    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    session_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
 
 
 class LoginThrottle(Base):

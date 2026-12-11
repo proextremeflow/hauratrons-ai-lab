@@ -31,10 +31,15 @@ def main() -> int:
     ap.add_argument("--password", required=True)
     ap.add_argument("--double-url", required=True)
     ap.add_argument("--timeout", type=int, default=300)
+    ap.add_argument("--tailnet-login", default="",
+                    help="value for the Tailscale-User-Login header (stands in for Tailscale Serve in CI)")
     a = ap.parse_args()
 
     origin = f"{a.scheme}://{a.host}"
-    c = httpx.Client(base_url=a.base, headers={"Host": a.host, "Origin": origin}, timeout=30)
+    base_headers = {"Host": a.host, "Origin": origin}
+    if a.tailnet_login:
+        base_headers["Tailscale-User-Login"] = a.tailnet_login
+    c = httpx.Client(base_url=a.base, headers=base_headers, timeout=30)
 
     def ok(r: httpx.Response) -> dict | list:
         if r.status_code >= 400:
@@ -48,8 +53,18 @@ def main() -> int:
     c.headers.update({"Cookie": cookie, "X-CSRF-Token": data["csrf_token"]})
     print("signed in")
 
+    # A new account can do nothing until it enrols a second factor.
+    assert data.get("enrolment_required") is True, data
+    assert c.get("/api/providers").status_code == 403, "privileged endpoint reachable before MFA enrolment"
+    import pyotp
+
+    setup = ok(c.post("/api/auth/totp/setup", json={"password": a.password}))
+    ok(c.post("/api/auth/totp/enable", json={"code": pyotp.TOTP(setup["secret"]).now()}))
+    assert ok(c.get("/api/auth/me"))["mfa"] is True
+    print("second factor enrolled; session upgraded (and freshly stepped up)")
+
     # unsafe request without CSRF header must be refused
-    bad = httpx.post(f"{a.base}/api/projects", headers={"Host": a.host, "Origin": origin, "Cookie": cookie},
+    bad = httpx.post(f"{a.base}/api/projects", headers={**base_headers, "Cookie": cookie},
                      json={"name": "x", "slug": "xx", "kind": "python"})
     assert bad.status_code == 403, f"CSRF protection missing: {bad.status_code}"
     print("CSRF check refuses a request without the token")

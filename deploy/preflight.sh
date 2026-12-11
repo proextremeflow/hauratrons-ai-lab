@@ -110,6 +110,19 @@ else
 fi
 echo "  Detected: ${PROXY}"
 
+section "Private control plane exposure (AI Lab must be tailnet-only)"
+if command -v tailscale >/dev/null && tailscale status >/dev/null 2>&1; then
+  if tailscale serve status --json 2>/dev/null | tr -d ' \n\t' | grep -q '"AllowFunnel":{[^}]*true'; then
+    fail "Tailscale Funnel is active on this node. The AI Lab must never be published with Funnel."
+  else ok "no Tailscale Funnel configuration on this node"; fi
+  echo "  Serve configuration:"; tailscale serve status 2>/dev/null | sed 's/^/    /'
+fi
+for f in /etc/caddy/Caddyfile /etc/caddy/hauratrons-ai-lab.caddy; do
+  if [[ -r "$f" ]] && grep -qE "127\.0\.0\.1:${HAL_HOST_PORT:-8095}|hauratrons-ai-lab\.caddy" "$f"; then
+    warn "$f routes to the AI Lab: a public reverse-proxy route exists. Remove it only with the owner's approval (docs/security/DEPLOYMENT_TAILNET.md, migration)."
+  fi
+done
+
 section "Private connectivity (home workstation)"
 if command -v tailscale >/dev/null; then
   if tailscale status >/dev/null 2>&1; then ok "Tailscale is up; this node: $(tailscale ip -4 2>/dev/null | head -1)"
@@ -119,9 +132,12 @@ else
 fi
 
 section "DNS"
-if [[ -z "$HAL_DOMAIN" || "$HAL_DOMAIN" == "ailab.example.org" ]]; then
+if [[ -z "$HAL_DOMAIN" || "$HAL_DOMAIN" == "ailab.example.ts.net" ]]; then
   warn "HAL_DOMAIN is not set in deploy/.env yet"
+elif [[ "$HAL_DOMAIN" == *.ts.net ]]; then
+  ok "$HAL_DOMAIN is a tailnet name (MagicDNS); no public DNS record is needed or wanted"
 else
+  warn "$HAL_DOMAIN is not a *.ts.net name. A public DNS name for the AI Lab is not allowed by the architecture decision."
   resolved=$(getent ahosts "$HAL_DOMAIN" | awk '{print $1}' | sort -u | tr '\n' ' ')
   mine=$(hostname -I 2>/dev/null)
   if [[ -z "$resolved" ]]; then fail "$HAL_DOMAIN does not resolve; create an A/AAAA record to this VPS"

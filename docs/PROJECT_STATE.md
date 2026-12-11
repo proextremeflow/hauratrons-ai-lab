@@ -1,7 +1,8 @@
 # Project state
 
 Last updated: 2026-12-11. Version 0.1.0 on `feature/mvp-vertical-slice`; command center additions on
-`feature/command-center-v0.2` (stacked on it).
+`feature/command-center-v0.2` (stacked on it); tailnet-only control plane, RBAC, passkeys and step-up on
+`feature/tailnet-auth-rbac` (stacked on v0.2, ADR-0001).
 
 ## Verification table
 
@@ -24,6 +25,10 @@ Last updated: 2026-12-11. Version 0.1.0 on `feature/mvp-vertical-slice`; command
 | `preflight.sh`, `install.sh`, `backup.sh` | Partially verified | `shellcheck` is clean and `backup` was tested through `hal-cli backup` locally. The scripts have not run on the VPS |
 | Backup restore | **Not verified** | Steps documented in DEPLOYMENT. Rehearse after deployment |
 | Physical Android phone | **Not verified** | Only the Chromium mobile viewport was tested |
+| ADR-0001: RBAC, mandatory MFA, step-up, no public registration | Verified (automated) | 2026-12-11, Python 3.13 as root: `pytest` 97 passed, including `tests/test_authz.py` (25 acceptance tests A1-A20 in `docs/security/AUTH_ACCEPTANCE_TESTS.md`) |
+| ADR-0001: passkeys (WebAuthn) | Verified with a **test double** authenticator | Real py_webauthn 3.0.1 verification driven by `tests/softauthn.py` (labelled test double): enrolment, passkey-only sign-in, step-up, replay, missing user verification, wrong origin and RP id. **Not tried with a real phone or security key** |
+| ADR-0001: tailnet-only deployment files | Verified statically | `tests/test_deploy_policy.py` (no Funnel, no wildcards, 443-only grants, loopback port, installer refuses public routes); `shellcheck`; `docker compose config`. **Not run on the VPS or the tailnet**; the policy `tests` block has not been evaluated by Tailscale |
+| ADR-0001: web UI (passkey sign-in, enrolment screen, step-up dialog, People panel, PWA) | **Not verified in a browser** | JavaScript syntax checked with `node --check` only; no browser was available in this session |
 
 ## Not implemented (by design in v0.1)
 
@@ -33,13 +38,14 @@ Last updated: 2026-12-11. Version 0.1.0 on `feature/mvp-vertical-slice`; command
 - IoT device control. Inventory only.
 - In-lab Android builds. Android jobs end at a planning report, and builds
   run in GitHub Actions.
-- Multi-user accounts and roles. There is a single owner.
+- Collaborator accounts exist (owner, collaborator, viewer) but there is no per-project
+  scoping yet: a collaborator sees all projects and can control any job.
 
 ## Missing credentials and inputs from the owner
 
 | Needed | For | Where to enter |
 | --- | --- | --- |
-| DNS A/AAAA record for the lab hostname | HTTPS and the login URL | DNS provider |
+| Tailnet HTTPS certificates enabled, node tagged `tag:ailab`, policy merged | Tailnet-only HTTPS (ADR-0001) | Tailscale admin console; `docs/security/DEPLOYMENT_TAILNET.md` |
 | Global monthly limit | Any paid model call | Finance |
 | OpenAI, Anthropic and/or Gemini API keys, with prices | Real agents | Agent Registry → Providers and keys |
 | Tailscale on the VPS and the workstation | Ollama and ComfyUI | See DEPLOYMENT §8 |
@@ -61,8 +67,10 @@ Last updated: 2026-12-11. Version 0.1.0 on `feature/mvp-vertical-slice`; command
 ## Owner decisions recorded on 2026-12-11 (pending)
 
 - Repository visibility: proposal in [REPOSITORY_EXPOSURE.md](REPOSITORY_EXPOSURE.md) (recommended: private, protect `main`).
-- Public panel or tailnet-only: recommended tailnet-only with Tailscale on the phone.
-- DNS for `ailab.hauratrons.pl`: not checked from the build environment (DNS blocked); check with `dig` or preflight.
+- Public panel or tailnet-only: **decided by the owner on 2026-12-11: tailnet-only** (ADR-0001).
+- DNS for `ailab.hauratrons.pl`: not checked from the build environment (DNS blocked). Under ADR-0001 no public record is wanted; an existing one is removed during the approved migration.
+- Whether TOTP stays allowed for owners once passkeys work on the phone (passkey-only would be stronger).
+- Whether collaborators get per-project scoping before the first one is invited.
 - Monthly budget: still unset, so paid calls stay blocked.
 - Voice input: on-device recognition by default; the cloud speech service is an explicit per-device opt-in.
 

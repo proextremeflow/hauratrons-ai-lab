@@ -21,8 +21,8 @@ VPS (`~/.npm-global/bin/claude`, tmux session `ai-lab`).
    3. Run `./preflight.sh` and **show the owner the summary** of
       `preflight-report.txt` before going on. Never paste the report into
       Git or into a public place.
-   4. Run `./install.sh --caddy-host` (systemd Caddy) or `./install.sh` plus
-      the manual Caddy step (containerised Caddy).
+   4. Run `./install.sh --tailscale-serve` after the owner approved it
+      (tailnet-only, see `security/DEPLOYMENT_TAILNET.md`).
    5. The owner creates the admin account himself
       (`docker compose exec api hal-cli create-admin --username … --generate`),
       so the password is never in an agent transcript.

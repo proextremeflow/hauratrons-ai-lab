@@ -3,7 +3,7 @@ from __future__ import annotations
 import pyotp
 from fastapi.testclient import TestClient
 
-from .conftest import ADMIN, ADMIN_PASSWORD, sign_in
+from .conftest import ADMIN, ADMIN_PASSWORD, ADMIN_TOTP_SECRET, create_user, next_code, sign_in
 
 
 def test_everything_needs_a_session(app_client: TestClient) -> None:
@@ -13,7 +13,8 @@ def test_everything_needs_a_session(app_client: TestClient) -> None:
 
 
 def test_sign_in_sets_hardened_cookie_and_csrf(app_client: TestClient) -> None:
-    r = app_client.post("/api/auth/login", json={"username": ADMIN, "password": ADMIN_PASSWORD},
+    r = app_client.post("/api/auth/login", json={"username": ADMIN, "password": ADMIN_PASSWORD,
+                                                  "totp_code": next_code(ADMIN, ADMIN_TOTP_SECRET)},
                         headers={"Origin": "http://testserver"})
     assert r.status_code == 200
     cookie = r.headers["set-cookie"].lower()
@@ -57,20 +58,34 @@ def test_failures_are_audited(admin: TestClient, app_client: TestClient) -> None
     assert ("login", "failure") in outcomes and ("login", "ok") in outcomes
 
 
-def test_two_factor_enrolment_and_sign_in(admin: TestClient) -> None:
-    setup = admin.post("/api/auth/totp/setup", json={"password": ADMIN_PASSWORD})
+def test_first_sign_in_without_factor_only_allows_enrolment(app_client: TestClient) -> None:
+    create_user("newcomer", "newcomer passphrase 2026", "collaborator")
+    sign_in(app_client, "newcomer", "newcomer passphrase 2026")
+    me = app_client.get("/api/auth/me").json()
+    assert me["enrolment_required"] is True and me["mfa"] is False
+    assert app_client.get("/api/jobs").status_code == 403
+    setup = app_client.post("/api/auth/totp/setup", json={"password": "newcomer passphrase 2026"})
     assert setup.status_code == 200, setup.text
     secret = setup.json()["secret"]
     assert setup.json()["qr_svg"].startswith("<svg")
-    assert admin.post("/api/auth/totp/enable", json={"code": "123"}).status_code == 400
-    assert admin.post("/api/auth/totp/enable", json={"code": pyotp.TOTP(secret).now()}).status_code == 200
+    assert app_client.post("/api/auth/totp/enable", json={"code": "123"}).status_code == 400
+    assert app_client.post("/api/auth/totp/enable", json={"code": pyotp.TOTP(secret).now()}).status_code == 200
+    assert app_client.get("/api/auth/me").json()["mfa"] is True
+    assert app_client.get("/api/jobs").status_code == 200
 
-    admin.post("/api/auth/logout")
-    admin.headers.pop("X-CSRF-Token", None)
-    no_code = admin.post("/api/auth/login", json={"username": ADMIN, "password": ADMIN_PASSWORD})
+    app_client.post("/api/auth/logout")
+    app_client.headers.pop("X-CSRF-Token", None)
+    no_code = app_client.post("/api/auth/login", json={"username": "newcomer", "password": "newcomer passphrase 2026"})
     assert no_code.status_code == 401 and "6-digit" in no_code.json()["detail"]
-    sign_in(admin, code=pyotp.TOTP(secret).now())
-    assert admin.get("/api/auth/me").json()["totp_enabled"] is True
+    sign_in(app_client, "newcomer", "newcomer passphrase 2026", secret=secret)
+    assert app_client.get("/api/auth/me").json()["totp_enabled"] is True
+
+
+def test_totp_codes_are_single_use(app_client: TestClient) -> None:
+    code = next_code(ADMIN, ADMIN_TOTP_SECRET)
+    body = {"username": ADMIN, "password": ADMIN_PASSWORD, "totp_code": code}
+    assert app_client.post("/api/auth/login", json=body).status_code == 200
+    assert app_client.post("/api/auth/login", json=body).status_code == 401
 
 
 def test_password_change_revokes_other_sessions(admin: TestClient, env) -> None:

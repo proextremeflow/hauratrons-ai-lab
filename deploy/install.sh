@@ -2,23 +2,27 @@
 # Install or update Hauratrons AI Lab on the VPS as its own Docker Compose project.
 #
 #   cd deploy
-#   cp .env.example .env && nano .env        # set HAL_DOMAIN (and HAL_HOST_PORT if needed)
+#   cp .env.example .env && nano .env        # set HAL_DOMAIN to the node's tailnet name (*.ts.net)
 #   ./preflight.sh                           # read-only checks
 #   ./install.sh                             # build, start, self-test
-#   ./install.sh --caddy-host                # optional: also add the site to a systemd Caddy
+#   ./install.sh --tailscale-serve           # publish on the tailnet only (tailscale serve, HTTPS 443)
 #
+# The AI Lab is a private control plane: it is reachable only on the tailnet through Tailscale
+# Serve. There is deliberately no option for a public reverse-proxy route, and this script refuses
+# to continue if Tailscale Funnel is active on this node (docs/security/DEPLOYMENT_TAILNET.md).
 # What it touches: only the hauratrons-ai-lab Compose project, its images, volumes and network,
-# and deploy/secrets/. With --caddy-host it also adds one import line and one site file to
-# /etc/caddy (after a backup) and reloads Caddy gracefully. It never restarts other containers.
+# deploy/secrets/ and, with --tailscale-serve, this node's Serve configuration for port 443.
+# It never restarts other containers and never edits the host Caddyfile.
 
 set -euo pipefail
 cd "$(dirname "$0")"
 
-CADDY_HOST=0
+TS_SERVE=0
 for arg in "$@"; do
   case "$arg" in
-    --caddy-host) CADDY_HOST=1 ;;
-    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+    --tailscale-serve) TS_SERVE=1 ;;
+    --caddy-host) echo "--caddy-host was removed: the AI Lab must not have a public reverse-proxy route." >&2; exit 2 ;;
+    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
     *) echo "Unknown option: $arg" >&2; exit 2 ;;
   esac
 done
@@ -28,11 +32,11 @@ die() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
 
 [[ -f .env ]] || die "deploy/.env is missing. Copy .env.example to .env and set HAL_DOMAIN."
 set -a; source .env; set +a
-[[ -n "${HAL_DOMAIN:-}" && "${HAL_DOMAIN}" != "ailab.example.org" ]] || die "Set HAL_DOMAIN in deploy/.env."
+[[ -n "${HAL_DOMAIN:-}" && "${HAL_DOMAIN}" != "ailab.example.ts.net" ]] || die "Set HAL_DOMAIN in deploy/.env."
 HAL_HOST_PORT=${HAL_HOST_PORT:-8095}
 SECRETS_DIR=${HAL_SECRETS_DIR:-./secrets}
 COMPOSE=(docker compose --env-file .env -f compose.yaml)
-if [[ -n "${HAL_PROXY_NETWORK:-}" ]]; then COMPOSE+=(-f compose.proxy-network.yaml); fi
+[[ -z "${HAL_PROXY_NETWORK:-}" ]] || die "HAL_PROXY_NETWORK is no longer supported: no reverse-proxy container may reach the AI Lab."
 
 say "Preflight"
 ./preflight.sh >/dev/null || die "preflight.sh reported a blocking problem. Run ./preflight.sh to see it."
@@ -75,39 +79,33 @@ say "Runner isolation self-test (real executions in the runner container)"
 sleep 5
 "${COMPOSE[@]}" exec -T worker hal-cli runner-selftest || die "the runner self-test failed; jobs will not execute code until it passes"
 
-if (( CADDY_HOST )); then
-  say "Adding the site to the host Caddy"
-  systemctl is-active --quiet caddy || die "--caddy-host needs Caddy running as a systemd service"
-  CADDYFILE=/etc/caddy/Caddyfile
-  SITE=/etc/caddy/hauratrons-ai-lab.caddy
-  stamp=$(date +%Y%m%d-%H%M%S)
-  sudo cp -a "$CADDYFILE" "$CADDYFILE.bak-$stamp"
-  sed -e "s/ailab\.example\.org/${HAL_DOMAIN}/" -e "s/127\.0\.0\.1:8095/127.0.0.1:${HAL_HOST_PORT}/" \
-    caddy/hauratrons-ai-lab.caddy | sudo tee "$SITE" >/dev/null
-  sudo grep -q 'hauratrons-ai-lab.caddy' "$CADDYFILE" || echo "import $SITE" | sudo tee -a "$CADDYFILE" >/dev/null
-  if sudo caddy validate --config "$CADDYFILE" --adapter caddyfile >/dev/null; then
-    sudo systemctl reload caddy   # graceful: existing sites keep serving
-    echo "Caddy reloaded. Backup of the previous Caddyfile: $CADDYFILE.bak-$stamp"
-  else
-    sudo cp -a "$CADDYFILE.bak-$stamp" "$CADDYFILE"
-    sudo rm -f "$SITE"
-    die "Caddy rejected the new configuration; the previous Caddyfile was restored and nothing was reloaded"
-  fi
-  for _ in $(seq 1 30); do
-    curl -fsS "https://${HAL_DOMAIN}/api/health" >/dev/null 2>&1 && break
-    sleep 3
-  done
-  curl -fsS "https://${HAL_DOMAIN}/api/health" && echo || echo "HTTPS is not answering yet. Check DNS and 'journalctl -u caddy'."
+funnel_active() {
+  # Any Funnel configuration on this node is treated as a public exposure.
+  tailscale serve status --json 2>/dev/null | tr -d ' \n\t' | grep -q '"AllowFunnel":{[^}]*true'
+}
+
+if (( TS_SERVE )); then
+  say "Publishing on the tailnet with Tailscale Serve (never Funnel)"
+  command -v tailscale >/dev/null || die "tailscale is not installed on this host"
+  tailscale status >/dev/null 2>&1 || die "tailscale is not connected"
+  funnel_active && die "Tailscale Funnel is active on this node. Turn it off first (tailscale funnel reset); the AI Lab must never be public."
+  [[ "$HAL_DOMAIN" == *.ts.net ]] || die "HAL_DOMAIN must be this node's tailnet name (*.ts.net) for Tailscale Serve HTTPS"
+  sudo tailscale serve --bg --https=443 "http://127.0.0.1:${HAL_HOST_PORT}"
+  tailscale serve status
+  funnel_active && { sudo tailscale serve --https=443 off; die "Funnel turned on unexpectedly; Serve was switched off again"; }
+  echo "Reachable only from tailnet devices that the policy grants (deploy/tailscale/policy.hujson)."
 else
-  say "Reverse proxy (manual step)"
-  echo "Add this site to your reverse proxy, or rerun with --caddy-host for a systemd Caddy:"
-  echo
-  sed -e "s/ailab\.example\.org/${HAL_DOMAIN}/" -e "s/127\.0\.0\.1:8095/127.0.0.1:${HAL_HOST_PORT}/" caddy/hauratrons-ai-lab.caddy
+  say "Tailnet publication (manual step)"
+  echo "Run again with --tailscale-serve, or run on this host:"
+  echo "  sudo tailscale serve --bg --https=443 http://127.0.0.1:${HAL_HOST_PORT}"
+  echo "Never use 'tailscale funnel' and never add a public reverse-proxy site for the AI Lab."
 fi
 
 say "Next: create the administrator"
 cat <<EOF
   cd $(pwd)
   docker compose exec api hal-cli create-admin --username YOUR_NAME
-Then open https://${HAL_DOMAIN}/, sign in, and turn on two-factor sign-in under Security.
+  docker compose exec api hal-cli set-tailnet-login --username YOUR_NAME --login YOUR_TAILSCALE_LOGIN
+Then open https://${HAL_DOMAIN}/ from a tailnet device, sign in and create a passkey. Nothing else
+is reachable until a passkey or an authenticator app is enrolled.
 EOF

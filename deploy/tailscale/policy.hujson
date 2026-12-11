@@ -1,0 +1,69 @@
+// Tailscale policy for the Hauratrons AI Lab (grants, least privilege). Policy as code.
+//
+// This is the AI Lab part of the tailnet policy. Merge it into the tailnet policy file
+// (admin console > Access controls, or GitOps). It assumes the default "allow everything"
+// rule has been removed: grants deny by default, so anything not listed here is unreachable.
+//
+// Placeholders: replace the example.com logins with the real ones IN THE ADMIN CONSOLE OR A
+// PRIVATE REPOSITORY. Never commit real logins or IP addresses to a public repository.
+//
+// Rules this file must keep (checked by backend/tests/test_deploy_policy.py):
+//   * no "funnel" node attribute anywhere: the AI Lab is never published to the internet;
+//   * no wildcard ("*") source or destination;
+//   * people reach the AI Lab node only on tcp:443 (Tailscale Serve, HTTPS);
+//   * only owners get SSH to the node, and only with Tailscale SSH "check" (re-authentication);
+//   * the AI Lab node reaches the home workstation only on the Ollama and ComfyUI ports.
+// Being on the tailnet is not authorisation: the application still requires its own sign-in,
+// MFA or a passkey, RBAC and step-up for sensitive actions.
+{
+  "groups": {
+    "group:ailab-owners": ["owner@example.com"],
+    "group:ailab-collaborators": ["collaborator@example.com"],
+  },
+
+  "tagOwners": {
+    // the VPS node that runs the AI Lab stack
+    "tag:ailab": ["group:ailab-owners"],
+    // the home workstation that runs Ollama and ComfyUI
+    "tag:ai-workstation": ["group:ailab-owners"],
+  },
+
+  "grants": [
+    // Owners: the AI Lab web app (Tailscale Serve on 443).
+    {"src": ["group:ailab-owners"], "dst": ["tag:ailab"], "ip": ["tcp:443"]},
+    // Owners: SSH to the AI Lab node for operations (also gated by the ssh rule below).
+    {"src": ["group:ailab-owners"], "dst": ["tag:ailab"], "ip": ["tcp:22"]},
+    // Collaborators: the AI Lab web app only. Their role inside the app decides what they can do.
+    {"src": ["group:ailab-collaborators"], "dst": ["tag:ailab"], "ip": ["tcp:443"]},
+    // The AI Lab worker reaches local models on the workstation: Ollama and ComfyUI only.
+    {"src": ["tag:ailab"], "dst": ["tag:ai-workstation"], "ip": ["tcp:11434", "tcp:8188"]},
+  ],
+
+  "ssh": [
+    {"action": "check", "src": ["group:ailab-owners"], "dst": ["tag:ailab"], "users": ["autogroup:nonroot"]},
+  ],
+
+  // Deliberately no "funnel" attribute in nodeAttrs.
+  "nodeAttrs": [],
+
+  "tests": [
+    {
+      "src": "owner@example.com",
+      "proto": "tcp",
+      "accept": ["tag:ailab:443", "tag:ailab:22"],
+      "deny": ["tag:ailab:8095", "tag:ai-workstation:11434"],
+    },
+    {
+      "src": "collaborator@example.com",
+      "proto": "tcp",
+      "accept": ["tag:ailab:443"],
+      "deny": ["tag:ailab:22", "tag:ailab:8095", "tag:ai-workstation:11434", "tag:ai-workstation:8188"],
+    },
+    {
+      "src": "tag:ailab",
+      "proto": "tcp",
+      "accept": ["tag:ai-workstation:11434", "tag:ai-workstation:8188"],
+      "deny": ["tag:ai-workstation:22", "tag:ai-workstation:3389"],
+    },
+  ],
+}

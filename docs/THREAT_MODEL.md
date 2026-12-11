@@ -3,6 +3,11 @@
 Method: STRIDE per trust boundary, scoped to v0.1. Review this document
 whenever a new provider, agent capability or network path is added.
 
+The control-plane split (public portal vs. tailnet-only AI Lab), authentication,
+RBAC and step-up are modelled in detail in
+[security/THREAT_MODEL_CONTROL_PLANE.md](security/THREAT_MODEL_CONTROL_PLANE.md)
+under [ADR-0001](security/ADR-0001-public-private-split.md).
+
 ## Assets
 
 | Asset | Why it matters |
@@ -10,7 +15,8 @@ whenever a new provider, agent capability or network path is added.
 | Provider API keys (OpenAI, Anthropic, Gemini) | Direct financial loss if abused |
 | GitHub token | Write access to Actions on owner repositories |
 | Master key | Decrypts every stored secret and TOTP seed |
-| Owner account and sessions | Full control of the lab |
+| Owner account, passkeys and sessions | Full control of the lab |
+| Collaborator accounts | Limited control (projects, jobs); must never reach money, secrets, approvals or accounts |
 | Source code and artifacts | Owner intellectual property |
 | VPS and its other services | Midnight Protocol and Plot Armor must stay available and uncompromised |
 | Home workstation | Runs Ollama and ComfyUI; holds personal data |
@@ -18,7 +24,8 @@ whenever a new provider, agent capability or network path is added.
 
 ## Trust boundaries
 
-1. Internet → Caddy → api (public HTTPS).
+1. Tailnet device → Tailscale Serve on the VPS (HTTPS, tailnet certificate) → api on
+   127.0.0.1. There is no public route (ADR-0001).
 2. api/worker → external provider APIs (outbound HTTPS).
 3. worker → runner, through the `/exchange` volume. **Model-generated code
    crosses this boundary and is treated as hostile.**
@@ -27,11 +34,13 @@ whenever a new provider, agent capability or network path is added.
 
 ## Threats and controls
 
-### 1. Public web interface
+### 1. Web interface (tailnet only)
 
 | Threat | Control |
 | --- | --- |
-| Credential stuffing or brute force | Argon2id; per-user lockout (5 failures → 15 min); per-IP throttle; generic error messages; optional TOTP; every attempt audited |
+| Reachability | Tailnet only: least-privilege Tailscale grants (`deploy/tailscale/policy.hujson`), no Funnel, no public DNS or reverse-proxy route; optional binding of each account to its Tailscale login |
+| Credential stuffing or brute force | Argon2id; per-user lockout (5 failures → 15 min); per-IP throttle; generic error messages; mandatory second factor (passkey or single-use TOTP); every attempt audited |
+| Privilege misuse by a signed-in user | Server-side RBAC on every route (deny by default), step-up for money, secrets, approvals, infrastructure and accounts; denials audited |
 | Session theft | `__Host-` cookie that is HttpOnly, Secure and SameSite=Strict; only the SHA-256 of the token is stored; 12 h absolute and 60 min idle expiry; sessions listed and revocable; a password change revokes other sessions |
 | CSRF | Synchroniser token in the `X-CSRF-Token` header, an Origin check and SameSite=Strict |
 | XSS | CSP `default-src 'self'` with no `unsafe-inline`; DOM built with `textContent` only; no `innerHTML` |
@@ -39,7 +48,7 @@ whenever a new provider, agent capability or network path is added.
 | Host header attacks | `TrustedHostMiddleware` limited to `HAL_DOMAIN`; forwarded headers trusted only from the proxy gateway |
 | Remote shell through the UI | No such endpoint. The runner accepts only fixed profiles. GitHub dispatch goes through an approval, and protected workflows need the workflow name typed |
 | Path traversal in static files or artifacts | Paths are resolved and checked against their root (tested) |
-| Oversized requests | Caddy `request_body max_size 2MB`; Pydantic length limits |
+| Oversized requests | 1 MB body limit in the app middleware; Pydantic length limits |
 
 ### 2. Provider calls
 
@@ -79,7 +88,7 @@ the runner's runtime (see the roadmap).
 
 | Threat | Control |
 | --- | --- |
-| Disrupting existing stacks | A separate Compose project, network, subnet and volumes; preflight detects port and subnet conflicts; install never touches other projects; Caddy config is validated before a graceful reload, and the backup is restored on failure |
+| Disrupting existing stacks | A separate Compose project, network, subnet and volumes; preflight detects port and subnet conflicts; install never touches other projects and never edits the host Caddy configuration (the lab is published with Tailscale Serve only) |
 | Lab compromise spreading | Containers run as non-root with read-only root FS and memory and PID limits; only one loopback port is published |
 
 ## Data protection (GDPR)
@@ -108,4 +117,5 @@ own: username, session IPs and audit trail.
   command.
 - Encrypt off-site backups, for example with `age`, before they leave the
   VPS.
-- Consider WebAuthn (passkeys) as the second factor.
+- Passkeys (WebAuthn) are implemented; decide whether TOTP stays allowed for owners
+  or becomes collaborator-only.

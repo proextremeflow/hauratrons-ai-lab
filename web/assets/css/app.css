@@ -268,3 +268,7 @@ button.mic { min-height: 48px; min-width: 120px; }
 button.mic[aria-pressed="true"] { background: var(--lamp-fault); border-color: var(--lamp-fault); color: #fff; }
 .estimate { margin-top: var(--s3); }
 .estimate p { margin: 0 0 var(--s1); }
+
+/* Step-up confirmation dialog (sensitive actions) */
+dialog.stepup { max-width: 26rem; width: calc(100% - 2rem); border: 1px solid currentColor; }
+dialog.stepup::backdrop { background: rgb(0 0 0 / 0.55); }

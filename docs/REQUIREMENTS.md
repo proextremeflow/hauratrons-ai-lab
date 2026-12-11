@@ -28,7 +28,7 @@ Status values:
 | R2.1 | Inspect the VPS before changes | Done as `deploy/preflight.sh` (read-only); **not yet run on the VPS** |
 | R2.2 | Preserve Midnight Protocol and Plot Armor | Partial: the design isolates the lab and preflight detects conflicts; not yet exercised on the VPS |
 | R2.3 | Separate Compose project, isolated services, persistent storage | Done (project `hauratrons-ai-lab`, own network and volumes); built and run in CI |
-| R2.4 | Dedicated HTTPS hostname through the existing reverse proxy | Partial: Caddy site and installer written; not yet deployed |
+| R2.4 | Dedicated HTTPS hostname, tailnet-only (ADR-0001) | Partial: Tailscale Serve installer path and grants written; not yet deployed |
 
 ## R3 AI integrations
 
@@ -92,7 +92,7 @@ ComfyUI.
 | ID | Requirement | Status |
 | --- | --- | --- |
 | R8.1 | Secure authentication | Done |
-| R8.2 | HTTPS | Partial: by Caddy at deployment |
+| R8.2 | HTTPS | Partial: by Tailscale Serve (tailnet certificate) at deployment |
 | R8.3 | Least-privilege credentials | Done (fine-grained PAT and repository allow-list documented and enforced) |
 | R8.4 | Execution isolation | Done |
 | R8.5 | Encrypted secret storage | Done |
@@ -113,9 +113,8 @@ ComfyUI.
 ## Open questions for the owner
 
 1. Final hostname: `ailab.hauratrons.pl` is proposed.
-2. Is the VPS Caddy a systemd service or a container? Preflight will tell,
-   but it decides between `--caddy-host` and the manual path.
-3. Should the panel be public (password, TOTP, lockout) or tailnet-only?
+2. (Resolved by ADR-0001: the lab no longer uses the VPS Caddy.)
+3. (Resolved 2026-12-11: tailnet-only, ADR-0001.)
 4. Monthly budget: 500 PLN was proposed in Notion but not approved. The lab
    blocks paid calls until a limit is set.
 5. Repository visibility: the repository is **public**, while the Notion

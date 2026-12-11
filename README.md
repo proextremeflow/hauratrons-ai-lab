@@ -66,7 +66,7 @@ artifact and owner decision is recorded.
 | `backend/runner/` | Sandbox runner (separate container, no network) |
 | `backend/tests/` | Unit, API, workflow, runner-isolation and end-to-end tests |
 | `web/` | Browser client (plain ES modules, no build step, strict CSP) |
-| `deploy/` | Dockerfiles, Compose project, Caddy site block, preflight, install and backup scripts |
+| `deploy/` | Dockerfiles, Compose project, Tailscale policy (grants as code), preflight, install and backup scripts |
 | `docs/` | Architecture, threat model, deployment, test plan and project state |
 | `.github/workflows/ci.yml` | Unit tests, static checks, and a Docker end-to-end run |
 

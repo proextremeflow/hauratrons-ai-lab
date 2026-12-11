@@ -11,6 +11,8 @@ from fastapi.testclient import TestClient
 
 ADMIN = "owner"
 ADMIN_PASSWORD = "correct horse battery staple 42"
+# Test-only TOTP seed for the owner account (fixtures only, never used outside tests).
+ADMIN_TOTP_SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
 
 
 def _reset_caches() -> None:
@@ -54,13 +56,47 @@ def app_client(env: Path) -> Iterator[TestClient]:
     from hal.models import User
     from hal.security import passwords
 
+    from hal.security import crypto
+
     with TestClient(create_app(), base_url="http://testserver") as client:
         with session_scope() as db:
-            db.add(User(username=ADMIN, password_hash=passwords.hash_password(ADMIN_PASSWORD)))
+            db.add(User(username=ADMIN, password_hash=passwords.hash_password(ADMIN_PASSWORD), role="owner",
+                        totp_enabled=True, totp_secret_enc=crypto.encrypt(ADMIN_TOTP_SECRET)))
         yield client
 
 
-def sign_in(client: TestClient, username: str = ADMIN, password: str = ADMIN_PASSWORD, code: str = "") -> TestClient:
+def next_code(username: str, secret: str) -> str:
+    """A TOTP code the server has not seen yet for this user (codes are single-use)."""
+    import time
+
+    import pyotp
+
+    from hal.db import session_scope
+    from hal.models import User
+
+    with session_scope() as db:
+        last = db.query(User).filter(User.username == username).one().totp_last_counter
+    current = int(time.time() // 30)
+    counter = max(current - 1, last + 1)
+    assert counter <= current + 1, "test used more than three TOTP codes in one 30-second window"
+    return pyotp.TOTP(secret).generate_otp(counter)
+
+
+def create_user(username: str, password: str, role: str, totp_secret: str | None = None, tailnet_login: str = "") -> None:
+    from hal.db import session_scope
+    from hal.models import User
+    from hal.security import crypto, passwords
+
+    with session_scope() as db:
+        db.add(User(username=username, password_hash=passwords.hash_password(password), role=role,
+                    totp_enabled=bool(totp_secret), totp_secret_enc=crypto.encrypt(totp_secret) if totp_secret else None,
+                    tailnet_login=tailnet_login))
+
+
+def sign_in(client: TestClient, username: str = ADMIN, password: str = ADMIN_PASSWORD, code: str | None = None,
+            secret: str | None = None) -> TestClient:
+    if code is None:
+        code = next_code(username, secret or ADMIN_TOTP_SECRET) if (secret or username == ADMIN) else ""
     r = client.post("/api/auth/login", json={"username": username, "password": password, "totp_code": code},
                     headers={"Origin": "http://testserver"})
     assert r.status_code == 200, r.text

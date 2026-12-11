@@ -2,8 +2,12 @@
 
 This guide installs the lab next to the services already running on the VPS,
 including Midnight Protocol and Plot Armor, without interrupting them. Every
-step touches only the `hauratrons-ai-lab` Compose project. The one exception
-is a single, validated Caddy site added to the existing reverse proxy.
+step touches only the `hauratrons-ai-lab` Compose project and this node's
+Tailscale Serve configuration.
+
+> **Tailnet only (ADR-0001).** The lab has no public hostname and no public
+> reverse-proxy route, and Tailscale Funnel is never used. Sections 4, 5 and 9
+> below follow [security/DEPLOYMENT_TAILNET.md](security/DEPLOYMENT_TAILNET.md).
 
 > Server addresses and credentials never go into this repository. Replace the
 > placeholders below on the server only.
@@ -70,20 +74,9 @@ It exits with an error on blocking problems. Fix those before continuing.
 
 ## 4. Install
 
-**If Caddy runs as a systemd service on the host:**
-
 ```bash
-./install.sh --caddy-host
+./install.sh --tailscale-serve
 ```
-
-**If Caddy runs in a container,** or you prefer to edit the proxy yourself:
-
-```bash
-./install.sh
-```
-
-then add the printed site block to your Caddy configuration by hand (see
-section 5).
 
 `install.sh` does the following, in order:
 
@@ -97,46 +90,18 @@ section 5).
 5. Runs `hal-cli runner-selftest` in the worker container. This executes real test runs in the runner
    and fails if the sandbox has network access, a Docker socket, or cannot
    drop privileges.
-6. With `--caddy-host`, it then:
-   - backs up `/etc/caddy/Caddyfile`;
-   - writes `/etc/caddy/hauratrons-ai-lab.caddy` and appends one `import`
-     line;
-   - runs `caddy validate`, then `systemctl reload caddy`. The reload is
-     graceful, so other sites keep serving;
-   - if validation fails, restores the backup and reloads nothing;
-   - checks `https://HAL_DOMAIN/api/health`.
+6. With `--tailscale-serve`, refuses to continue if Funnel is configured on the
+   node, then publishes `127.0.0.1:${HAL_HOST_PORT}` on the tailnet with
+   `tailscale serve --bg --https=443`. It never edits the host Caddyfile.
 
 The script never stops, restarts or recreates containers from other
-projects.
+projects. `--caddy-host` and `HAL_PROXY_NETWORK` were removed on purpose.
 
-## 5. Caddy in a container (manual)
+## 5. Tailnet policy
 
-If the existing Caddy runs as a container (for example inside the Midnight
-Protocol Compose project), it cannot reach the host's `127.0.0.1:8095`.
-Attach the lab API to the proxy's Docker network instead:
-
-1. Find the proxy network: `docker inspect <caddy-container> --format '{{json .NetworkSettings.Networks}}'`.
-2. In `deploy/.env`:
-
-   ```
-   HAL_PROXY_NETWORK=<that network name>
-   HAL_FORWARDED_ALLOW_IPS=<that network's subnet, e.g. 172.18.0.0/16>
-   ```
-
-3. Re-run `./install.sh`. It adds `compose.proxy-network.yaml`
-   automatically when `HAL_PROXY_NETWORK` is set.
-4. Add the site to that Caddy's Caddyfile. Use
-   `deploy/caddy/hauratrons-ai-lab.caddy`, but change the upstream to
-   `reverse_proxy hal-api:8000`.
-5. Validate and reload only Caddy, using the commands that project uses. For
-   example:
-
-   ```bash
-   docker exec <caddy> caddy validate --config /etc/caddy/Caddyfile
-   docker exec <caddy> caddy reload --config /etc/caddy/Caddyfile
-   ```
-
-   `caddy reload` is graceful. Do not restart the container or the stack.
+Apply `deploy/tailscale/policy.hujson` (least-privilege grants, tests, no
+Funnel) as described in
+[security/DEPLOYMENT_TAILNET.md](security/DEPLOYMENT_TAILNET.md), step 1.
 
 ## 6. Create the administrator
 
@@ -149,10 +114,11 @@ docker compose exec api hal-cli create-admin --username szymon --generate
 manager. Without `--generate`, the command asks for a password (at least 14
 characters) without echoing it. Then:
 
-1. Open `https://ailab.hauratrons.pl/` and sign in.
-2. Go to **Security → Two-factor sign-in** and scan the QR code with an
-   authenticator app. Enter a code to confirm. Do this before adding any API
-   key.
+1. Bind the account to your Tailscale login:
+   `docker compose exec api hal-cli set-tailnet-login --username szymon --login <your Tailscale login>`.
+2. Open `https://<node>.<tailnet>.ts.net/` from a tailnet device and sign in.
+   The first sign-in only allows enrolment: create a passkey (recommended) or
+   set up an authenticator app. Nothing else is reachable before that.
 3. Check **Security → Posture**. In production every check should be green.
 
 Recovery commands, run on the VPS only:
@@ -160,6 +126,7 @@ Recovery commands, run on the VPS only:
 ```bash
 docker compose exec api hal-cli reset-password --username szymon --generate
 docker compose exec api hal-cli disable-totp --username szymon
+docker compose exec api hal-cli reset-factors --username szymon   # lost phone and passkeys
 ```
 
 ## 7. Connect providers and set limits
@@ -225,17 +192,11 @@ The worker container reaches the tailnet through the host's `tailscale0`
 interface, using Docker's outbound NAT. This path has not been tested on
 the VPS yet; see `docs/PROJECT_STATE.md`.
 
-## 9. Restricting access (optional)
+## 9. Access control
 
-The panel is protected by a password, TOTP and lockout. To reduce exposure
-further:
-
-- **IP allow-list:** uncomment the `remote_ip` matcher in the Caddy site and
-  list addresses you trust.
-- **Tailnet only:** point `HAL_DOMAIN` at the VPS's Tailscale address in
-  Tailscale DNS (split DNS), and use a DNS-01 certificate challenge, because
-  Let's Encrypt cannot reach a private address. This is more secure but
-  harder to set up. It is planned in the roadmap.
+Access is tailnet-only by design: least-privilege Tailscale grants decide who
+can connect, and the application decides what each person may do (passkey or
+TOTP, RBAC, step-up). See [security/ADR-0001-public-private-split.md](security/ADR-0001-public-private-split.md).
 
 ## 10. Backups
 
