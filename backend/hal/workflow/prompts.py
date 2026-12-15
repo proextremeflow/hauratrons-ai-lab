@@ -93,6 +93,20 @@ def build(stage: str, ctx: dict[str, Any]) -> str:
         _section("Product directive from the owner", ctx["directive"]),
         _section("Project", ctx.get("project")),
     ]
+    directive = ctx["directive"].lstrip().casefold()
+    if directive.startswith(("/game ", "/gra ")):
+        parts.append(
+            "Game brief: design a small playable turn-based Python game. Separate deterministic "
+            "rules from terminal I/O. Include a playable entry point, instructions and tests for "
+            "valid and invalid actions, victory, defeat and replay. No input during import.\n\n"
+        )
+    elif directive.startswith(("/film ", "/movie ")):
+        parts.append(
+            "Film preproduction brief: create a Python package that returns a JSON-compatible "
+            "shot list with original characters, continuity notes, camera movement, sound cues, "
+            "and start/end times in milliseconds. Include tests for contiguous shots, positive "
+            "duration and requested runtime. Deliver a storyboard plan only, never claim rendered video.\n\n"
+        )
     if ctx.get("knowledge") and stage in {"requirements", "architecture", "implementation", "creative_direction"}:
         parts.append(_section("Project knowledge base (owner-provided reference)", ctx["knowledge"], KNOWLEDGE_LIMIT))
 
